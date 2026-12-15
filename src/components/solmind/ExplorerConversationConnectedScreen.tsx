@@ -177,7 +177,7 @@ export type ConnectedConversationActions = Readonly<{
   onRetry: () => void;
   onDraftChange: (value: string) => void;
   onSend: (event: FormEvent<HTMLFormElement>) => void;
-  onReplyChoice: (label: string) => void;
+  onReplyChoice: (label: string, invoker?: HTMLElement) => void;
   onReviewEnd: () => void;
   onConfirmEnd: () => void;
   onKeepOpen: () => void;
@@ -793,7 +793,7 @@ function SavedTranscript({ state, view, actions, choicesDismissed, onShowTour, o
   view: ConnectedConversationView;
   actions: ConnectedConversationActions;
   choicesDismissed: boolean;
-  onShowTour: () => void;
+  onShowTour: (invoker: HTMLElement) => void;
   onSomethingElse: () => void;
 }>) {
   const scrollRef = transcriptRef;
@@ -844,7 +844,7 @@ function SavedTranscript({ state, view, actions, choicesDismissed, onShowTour, o
                 the local tour: no message, no request and no AI call. */}
             {view.ended ? null : (
               <div className="mr-auto" data-opening-tour="">
-                <button className={joinClasses(SECONDARY_BUTTON, FOCUS_RING)} onClick={onShowTour} type="button">
+                <button className={joinClasses(SECONDARY_BUTTON, FOCUS_RING)} onClick={(event) => onShowTour(event.currentTarget)} type="button">
                   {EXPLORER_TOUR_CHOICE}
                 </button>
               </div>
@@ -1215,7 +1215,7 @@ export function ExplorerConversationConnectedScreen({ view, actions, headingRef,
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [openExplanation, setOpenExplanation] = useState<string | null>(null);
-  const [tour, setTour] = useState<Readonly<{ opener: HTMLElement | null; conversationId: string | null }> | null>(null);
+  const [tour, setTour] = useState<Readonly<{ opener: HTMLElement | null; fromWelcome: boolean; conversationId: string | null }> | null>(null);
   // Which build notes show (the top bar's toggle and each box's X), never saved.
   const buildNotes = useBuildNotesState();
   // Which Compass view shows, kept separately for the wide panel and the phone
@@ -1309,18 +1309,30 @@ export function ExplorerConversationConnectedScreen({ view, actions, headingRef,
   }, [state, noticeAtOpen, view.ended]);
   const repliesDisabled = view.held || view.sendUnavailable || view.atMessageCapacity;
   // Opens the local tour: no message, no request and no AI call.
-  const openTour = () => setTour({ opener: document.activeElement instanceof HTMLElement ? document.activeElement : null,
-    conversationId: state?.conversationId ?? null });
-  const chooseReply = (label: string) => {
+  // The opener is the button that was pressed, and only that: the welcome's button and the reply-choice
+  // button each hand themselves over. Nothing is inferred from where the focus happens to be, because a tap or
+  // a screen reader can activate a button while the focus is on the page or on another control. With no
+  // button handed over the tour returns focus to the conversation title (review 896, finding 8; review 899,
+  // finding 2).
+  const openTour = (invoker: HTMLElement | null, fromWelcome: boolean) =>
+    setTour({ opener: invoker, fromWelcome, conversationId: state?.conversationId ?? null });
+  const chooseReply = (label: string, invoker?: HTMLElement) => {
     if (offeredChoices === null || sendPending || !offeredChoices.labels.includes(label)) return;
     if (label === EXPLORER_TOUR_CHOICE) {
-      openTour();
+      openTour(invoker ?? null, false);
       return;
     }
     if (repliesDisabled) return;
     actions.onReplyChoice(label);
   };
-  if (tour !== null && (state === null || view.ended || tour.conversationId !== state.conversationId)) setTour(null);
+  // The tour closes when the conversation it was opened on is gone. A tour opened before the conversation had
+  // its saved number (during the first Send's wait) stays open when that number is first assigned, and takes
+  // it (review 893, finding 7; adjusted during render, as React does for a value that follows a prop).
+  if (tour !== null) {
+    if (state === null || view.ended) setTour(null);
+    else if (tour.conversationId === null && state.conversationId !== null) setTour({ ...tour, conversationId: state.conversationId });
+    else if (tour.conversationId !== state.conversationId) setTour(null);
+  }
   const showSomethingElse = () => {
     if (offeredChoices === null || repliesDisabled || sendPending) return;
     const prompt = nextCalmReplyPrompt(replyPrompt.lastPrompt);
@@ -1340,7 +1352,7 @@ export function ExplorerConversationConnectedScreen({ view, actions, headingRef,
     if (lost) setDrawerOpen(false);
   }
   useEffect(() => {
-    if (shown.alertFocus > 0) errorRef.current?.focus();
+    if (shown.alertFocus > 0) focusByApp(errorRef.current);
   }, [shown.alertFocus]);
   const status = conversationStatus(state, view.ended);
   // The strip: the order of precedence decides the light, Reload, "?" and the reason line.
@@ -1473,7 +1485,7 @@ export function ExplorerConversationConnectedScreen({ view, actions, headingRef,
                           <SavedTranscript
                             actions={{ ...actions, onReplyChoice: chooseReply }}
                             choicesDismissed={sendPending}
-                            onShowTour={openTour}
+                            onShowTour={(invoker) => openTour(invoker, true)}
                             onSomethingElse={showSomethingElse}
                             state={state}
                             transcriptRef={transcriptRef}
@@ -1528,7 +1540,14 @@ export function ExplorerConversationConnectedScreen({ view, actions, headingRef,
             </div>
           </div>
         </ExplorerConversationScreenShell>
-        {tour !== null ? <ExplorerConversationTour opener={tour.opener} onClose={() => setTour(null)} /> : null}
+        {/* The welcome's button is removed when the first reply arrives: while that Send is awaited the tour
+            returns focus to the conversation title instead. */}
+        {tour !== null ? (
+          <ExplorerConversationTour
+            onClose={() => setTour(null)} opener={tour.opener} openerLeaving={tour.fromWelcome && view.awaitingReply}
+            returnTo={headingRef}
+          />
+        ) : null}
       </NotConnectedProvider>
     </BuildNotesProvider>
   );

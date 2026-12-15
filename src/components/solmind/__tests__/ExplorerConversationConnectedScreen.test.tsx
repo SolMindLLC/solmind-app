@@ -362,6 +362,11 @@ describe("REV415 composer Enter key", () => {
       commitDraft() {
         // Apply the controlled value before running the captured layout effect, as a DOM commit does.
         field.value = onDraftChange.mock.calls.at(-1)![0];
+        // Since the message box focus round the focus hook installs its listeners in a layout effect too
+        // (review 653, the first-appearance gap); this fixture has no page, so they get somewhere to go.
+        const listeners = { addEventListener: () => {}, removeEventListener: () => {} };
+        if (typeof document === "undefined") vi.stubGlobal("document", listeners);
+        if (typeof window === "undefined") vi.stubGlobal("window", listeners);
         for (const effect of effects) effect();
       },
     };

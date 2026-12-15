@@ -265,8 +265,10 @@ describe("Something else beside saved reply choices", () => {
     const onChoose = vi.fn(() => expect(focus).toHaveBeenCalledOnce());
     const tree = ExplorerReplyChoices({ state: state(), messageId: GUIDE_MESSAGE,
       disabled: false, onChoose, onSomethingElse: vi.fn() });
-    buttonElements(tree)[0].props.onClick?.({ currentTarget: { focus, closest } } as unknown as MouseEvent<HTMLButtonElement>);
-    expect(onChoose).toHaveBeenCalledExactlyOnceWith("Show me around");
+    const button = { focus, closest };
+    buttonElements(tree)[0].props.onClick?.({ currentTarget: button } as unknown as MouseEvent<HTMLButtonElement>);
+    // The button hands itself over as the tour's opener (review 899, finding 2).
+    expect(onChoose).toHaveBeenCalledExactlyOnceWith("Show me around", button);
     expect(closest).not.toHaveBeenCalled();
   });
 });

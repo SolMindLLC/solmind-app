@@ -14,6 +14,7 @@ import { EXPLORER_FAILED_REPLY_BUTTON_NOTE, EXPLORER_MEMORY_REFUSED_BUTTON_NOTE,
   EXPLORER_MEMORY_REFUSED_WARNING_DRAFT, parseExplorerPrivateConversationResponse,
   type ExplorerPrivateConversationResponse, type ExplorerPrivateAssistance } from "@/lib/solmind/explorerPrivateConversationResponse";
 import { RELOAD_CHECKING_TEXT } from "@/lib/solmind/explorerConversationConnectedScreen";
+import { announceSendAccepted } from "./conversationAppFocus";
 import { ExplorerConversationConnectedScreen } from "./ExplorerConversationConnectedScreen";
 import type { ExplorerConversationFormationIntent } from "./ExplorerConversationFormation";
 import { COMPASS_SUGGESTION_REPLY_LABELS } from "@/lib/solmind/explorerCompassSuggestionReplies";
@@ -222,8 +223,11 @@ export function ExplorerConversation() {
 
   // Every pending command dispatched at least once, to tell its exact Retry from the first send (decision 5).
   const dispatchedRef = useRef(new WeakSet<PendingCommand>());
-  const dispatch = useCallback(async function dispatchPending(pending: PendingCommand) {
+  const dispatch = useCallback(async function dispatchPending(pending: PendingCommand, continued = false) {
     if (busyRef.current || pendingRef.current !== pending) return;
+    // Accepted: the message box focus hook watches the person's focus moves from this moment, not from the
+    // later commit that shows the screen as busy.
+    announceSendAccepted(continued);
     // A second dispatch of the same pending command is its exact Retry (decision 5 of 2026-11-16 21:52:56).
     const retried = dispatchedRef.current.has(pending);
     dispatchedRef.current.add(pending);
@@ -399,7 +403,7 @@ export function ExplorerConversation() {
         setSavingOfferId(null);
         // This is the next, separately counted ordinary Send only after a
         // confirmed response command. Uncertain outcomes keep their exact bytes.
-        if (followUp !== null) void dispatchPending(followUp);
+        if (followUp !== null) void dispatchPending(followUp, true);
       }
     }
   }, [notifyExplorerEarlyTestNoticeRecheck, replaceState, showAssistance]);

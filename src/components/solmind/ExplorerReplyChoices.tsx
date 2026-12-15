@@ -11,7 +11,8 @@ export function ExplorerReplyChoices({ state, messageId, disabled, onChoose, onS
   state: ExplorerConversationState;
   messageId: string;
   disabled: boolean;
-  onChoose: (label: string) => void;
+  // The tour's choice also hands over its own button, the place focus returns to when the tour closes.
+  onChoose: (label: string, invoker?: HTMLElement) => void;
   onSomethingElse: () => void;
 }>) {
   const latest = latestReplyChoices(state);
@@ -26,7 +27,7 @@ export function ExplorerReplyChoices({ state, messageId, disabled, onChoose, onS
           onClick={(event) => {
             if (label === EXPLORER_TOUR_CHOICE) {
               event.currentTarget.focus();
-              onChoose(label);
+              onChoose(label, event.currentTarget);
               return;
             }
             onChoose(label);

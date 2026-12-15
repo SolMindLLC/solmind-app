@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { focusByApp, isAppFocusMove } from "../conversationAppFocus";
+import { announceSendAccepted, focusByApp, isAppFocusMove } from "../conversationAppFocus";
 import { useConversationComposerFocus } from "../useConversationComposerFocus";
 
 // Render the hook with stable refs. After each commit the changed layout
@@ -76,7 +76,7 @@ function FocusProbe(props: Parameters<typeof useConversationComposerFocus>[0]) {
   return null;
 }
 
-function setup(mediaQueries = ["(hover: hover) and (pointer: fine)"]) {
+function setup(mediaQueries = ["(hover: hover) and (pointer: fine)"], firstRender = true) {
   const html = new TestElement("html");
   const body = new TestElement("body", html);
   const transcript = new TestElement("div", body, ["[role=log]", "[tabindex]"]);
@@ -159,12 +159,16 @@ function setup(mediaQueries = ["(hover: hover) and (pointer: fine)"]) {
     paint();
     paint();
   }
-  const send = (steps?: CommitSteps) => render({ sendSequence: args.sendSequence + 1, busy: true }, steps);
+  // The screen accepts the Send first; React shows it as busy in a later commit.
+  const send = (steps?: CommitSteps, continued = false) => {
+    announceSendAccepted(continued);
+    render({ sendSequence: args.sendSequence + 1, busy: true }, steps);
+  };
   const reply = (replyId: string) => render({ busy: false, replyId });
   const key = (key: string, props = {}) => dispatch(doc.activeElement, "keydown", { key, ...props });
   const row = () => new TestElement("li", transcript, ["[tabindex]", "[tabindex=-1]"]);
   const heading = () => new TestElement("h1", body, ["[tabindex]", "[tabindex=-1]"]);
-  render();
+  if (firstRender) render();
   return { doc, win, body, transcript, dialogs, field, focus, appFocus, press, leaveAndReturn, key, row, heading,
     render, paint, settle, send, reply, args };
 }
@@ -283,6 +287,36 @@ describe("who moved focus since the Send", () => {
     expect(f.doc.activeElement).toBe(f.field);
   });
 
+  // Review 896, finding 10. The mark covers the whole focus() call the app makes, so a redirect made inside
+  // it (a control whose own focus handler passes the focus on) is the app's move too, not the person's. That
+  // is intended; no current focus target redirects.
+  it("ignores a redirect made inside a focus() the app makes: the reply still takes focus to the message box", () => {
+    const f = setup();
+    const row = f.row();
+    const destination = f.row();
+    Object.assign(row, { focus: () => { f.focus(row); destination.focus(); } });
+    f.send();
+    expect(f.appFocus(row)).toBe(false);
+    expect(f.doc.activeElement).toBe(destination);
+    f.reply("new");
+    f.settle();
+    expect(f.field.focus).toHaveBeenCalledOnce();
+    expect(f.doc.activeElement).toBe(f.field);
+  });
+
+  it("counts the same redirect as the person's move when the person, not the app, started it", () => {
+    const f = setup();
+    const row = f.row();
+    const destination = f.row();
+    Object.assign(row, { focus: () => { f.focus(row); destination.focus(); } });
+    f.send();
+    row.focus();
+    f.reply("new");
+    f.settle();
+    expect(f.field.focus).not.toHaveBeenCalled();
+    expect(f.doc.activeElement).toBe(destination);
+  });
+
   it("does not take the app's focus as the person's when a key was pressed during the Send", () => {
     const f = setup();
     const row = f.row();
@@ -385,12 +419,94 @@ describe("who moved focus since the Send", () => {
     f.send();
     f.appFocus(row);
     f.leaveAndReturn();
-    f.focus(f.heading());
+    // Focus falls to the page with no focusin; the same row then takes focus again.
+    f.doc.activeElement = f.body;
     f.focus(row);
     f.reply("new");
     f.settle();
     expect(f.doc.activeElement).toBe(row);
     expect(f.field.focus).not.toHaveBeenCalled();
+  });
+
+  // Review 644 (medium) and review 893 (finding 3): only the browser's immediate restoration is exempt.
+  it("counts a deliberate move back to the same element when the return restored nothing", () => {
+    const f = setup();
+    const row = f.row();
+    f.send();
+    f.appFocus(row);
+    f.win.dispatchEvent(new Event("blur"));
+    f.win.dispatchEvent(new Event("focus"));
+    // A frame passes with no restoration focusin; then a screen reader moves to the same row.
+    f.paint();
+    f.focus(row);
+    f.reply("new");
+    f.settle();
+    expect(f.doc.activeElement).toBe(row);
+    expect(f.field.focus).not.toHaveBeenCalled();
+  });
+
+  // Review 899, finding 1: the window is left while a row holds focus, focus falls to the page with no
+  // restoration, and on return the person presses that same row before the next frame.
+  it("counts a press on the same row made right after the return, before the first frame", () => {
+    const f = setup();
+    const row = f.row();
+    f.send();
+    f.appFocus(row);
+    f.win.dispatchEvent(new Event("blur"));
+    f.doc.activeElement = f.body;
+    f.win.dispatchEvent(new Event("focus"));
+    f.press(row);
+    f.reply("new");
+    f.settle();
+    expect(f.doc.activeElement).toBe(row);
+    expect(f.field.focus).not.toHaveBeenCalled();
+  });
+
+  it("counts a press on the same row made while the window is still marked as left", () => {
+    const f = setup();
+    const row = f.row();
+    f.send();
+    f.appFocus(row);
+    f.win.dispatchEvent(new Event("blur"));
+    f.doc.activeElement = f.body;
+    // The press that brings the window back can arrive before the window's own focus event.
+    f.press(row);
+    f.win.dispatchEvent(new Event("focus"));
+    f.reply("new");
+    f.settle();
+    expect(f.doc.activeElement).toBe(row);
+    expect(f.field.focus).not.toHaveBeenCalled();
+  });
+
+  it("still skips the browser's own restoration that comes with the return", () => {
+    const f = setup();
+    const row = f.row();
+    f.send();
+    f.appFocus(row);
+    f.win.dispatchEvent(new Event("blur"));
+    f.win.dispatchEvent(new Event("focus"));
+    f.focus(row);
+    f.paint();
+    f.reply("new");
+    f.settle();
+    expect(f.doc.activeElement).toBe(f.field);
+  });
+
+  it("starts the exemption anew when the window is left again before the frame", () => {
+    const f = setup();
+    const row = f.row();
+    f.send();
+    f.appFocus(row);
+    f.win.dispatchEvent(new Event("blur"));
+    f.win.dispatchEvent(new Event("focus"));
+    f.win.dispatchEvent(new Event("blur"));
+    // The frame of the first return passes while the window is away again: it must not end the exemption.
+    f.paint();
+    f.win.dispatchEvent(new Event("focus"));
+    f.focus(row);
+    f.reply("new");
+    f.settle();
+    expect(f.doc.activeElement).toBe(f.field);
   });
 
   it("counts a return that lands on another element than the one that held focus", () => {
@@ -436,6 +552,111 @@ describe("focus tracking is tied to its own Send", () => {
     f.settle();
     expect(f.doc.activeElement).toBe(heading);
     expect(f.field.focus).not.toHaveBeenCalled();
+  });
+
+  it.each(["beforeLayout", "betweenEffects"] as const)(
+    "keeps a move made between the accepted Send and the busy commit (%s)", step => {
+      const f = setup();
+      const heading = f.heading();
+      f.send({ [step]: () => f.focus(heading) });
+      f.reply("new");
+      f.paint();
+      expect(f.doc.activeElement).toBe(heading);
+      f.paint();
+      expect(f.doc.activeElement).toBe(heading);
+      expect(f.field.focus).not.toHaveBeenCalled();
+    },
+  );
+
+  it("credits a move made right after the second Send is accepted to that Send, not the first", () => {
+    const f = setup();
+    const heading = f.heading();
+    f.send();
+    f.reply("one");
+    f.paint();
+    f.send({ beforeLayout: () => f.focus(heading) });
+    f.reply("two");
+    f.settle();
+    expect(f.doc.activeElement).toBe(heading);
+    expect(f.field.focus).not.toHaveBeenCalled();
+  });
+
+  it("keeps the watch through the automatic follow-up Send of a Waypoint answer", () => {
+    const f = setup();
+    const privacy = new TestElement("button", f.body);
+    announceSendAccepted(false);
+    f.render({ busy: true }, { beforeLayout: () => f.focus(privacy) });
+    f.send(undefined, true);
+    f.reply("new");
+    f.settle();
+    expect(f.doc.activeElement).toBe(privacy);
+    expect(f.field.focus).not.toHaveBeenCalled();
+  });
+
+  // Review 653, the Retry gap: a failed Send's last effect can run about a frame after its commit. A Retry
+  // accepted in that frame has opened its own watch, which that late effect must not clear.
+  it("keeps a move made right after a Retry is accepted within a frame of the failed Send", () => {
+    const f = setup();
+    const privacy = new TestElement("button", f.body);
+    f.send();
+    // The failure's commit (no new reply); Retry is accepted and the person moves before its passive effects run.
+    f.render({ busy: false }, { betweenEffects: () => {
+      announceSendAccepted(false);
+      f.focus(privacy);
+    } });
+    // The Retry's busy commit, heard already: the busy-commit fallback must not replace its watch.
+    f.render({ sendSequence: f.args.sendSequence + 1, busy: true });
+    f.reply("new");
+    f.settle();
+    expect(f.doc.activeElement).toBe(privacy);
+    expect(f.field.focus).not.toHaveBeenCalled();
+  });
+
+  it("still returns focus to the box after a Retry accepted within a frame of the failed Send when the person did not move", () => {
+    const f = setup();
+    f.send();
+    f.render({ busy: false }, { betweenEffects: () => announceSendAccepted(false) });
+    f.render({ sendSequence: f.args.sendSequence + 1, busy: true });
+    f.reply("new");
+    f.settle();
+    expect(f.doc.activeElement).toBe(f.field);
+    expect(f.field.focus).toHaveBeenCalledOnce();
+  });
+
+  // Review 653, the first-appearance gap: the listeners are installed in the commit that first draws the
+  // message box, so a reply choice activated before the first passive effects run is heard.
+  it("hears a Send accepted, and the person's move, in the first frame of a saved conversation", () => {
+    const f = setup(undefined, false);
+    const heading = f.heading();
+    f.render({}, { betweenEffects: () => {
+      announceSendAccepted(false);
+      f.focus(heading);
+    } });
+    f.render({ sendSequence: f.args.sendSequence + 1, busy: true });
+    f.reply("new");
+    f.settle();
+    expect(f.doc.activeElement).toBe(heading);
+    expect(f.field.focus).not.toHaveBeenCalled();
+  });
+
+  // The busy-commit fallback (the second Claude review of round 6): a wait whose acceptance this hook did not
+  // hear is still watched from its busy commit, and the fallback never replaces a watch already open.
+  it("watches a wait it did not hear being accepted from the busy commit on", () => {
+    const f = setup();
+    const heading = f.heading();
+    f.render({ sendSequence: f.args.sendSequence + 1, busy: true });
+    f.focus(heading);
+    f.reply("one");
+    f.settle();
+    expect(f.doc.activeElement).toBe(heading);
+    expect(f.field.focus).not.toHaveBeenCalled();
+    // And with no move during such a wait, the reply still brings focus to the box.
+    f.focus(f.body);
+    f.render({ sendSequence: f.args.sendSequence + 1, busy: true });
+    f.reply("two");
+    f.settle();
+    expect(f.doc.activeElement).toBe(f.field);
+    expect(f.field.focus).toHaveBeenCalledOnce();
   });
 
   it("keeps an older reply's frame from using or closing a later Send's state", () => {
@@ -507,6 +728,21 @@ describe("the strip's stand-in for a control that left the screen", () => {
   );
 });
 
+describe("a screen dialog opened between the reply's two frames (review 644, medium)", () => {
+  it("keeps focus out of the box when the final frame runs before the dialog commit's passive effects", () => {
+    const f = setup();
+    f.send();
+    f.reply("new");
+    f.paint();
+    // The end review, the tour, the drawer or an offer box opens; the final frame fires before the effect
+    // that would have cancelled it.
+    f.render({ dialogOpen: true }, { betweenEffects: () => f.paint() });
+    f.settle();
+    expect(f.field.focus).not.toHaveBeenCalled();
+    expect(f.doc.activeElement).not.toBe(f.field);
+  });
+});
+
 describe("dialog exclusions for both focus behaviors", () => {
   it.each(["screen dialog", "dialog[open]", "[role=dialog]", "[role=alertdialog]"])(
     "preserves focus and keys with an open %s", selector => {
@@ -561,6 +797,25 @@ describe("typing into the message box from the conversation", () => {
     }
     expect(f.field.focus).not.toHaveBeenCalled();
     expect(f.args.onDraftChange).not.toHaveBeenCalled();
+  });
+
+  // Review 899, finding 4: while a Send awaits its reply the box is switched off, and a letter typed on the
+  // page or the transcript must not replace the selected words kept in it.
+  it("leaves a letter alone while the box is switched off, with the kept words selected", () => {
+    const f = setup();
+    Object.assign(f.field, { disabled: true, value: "Kept words", selectionStart: 0, selectionEnd: 10 });
+    for (const origin of [f.body, f.transcript]) {
+      f.focus(origin);
+      expect(f.key("a").defaultPrevented).toBe(false);
+    }
+    expect(f.field.focus).not.toHaveBeenCalled();
+    expect(f.field.value).toBe("Kept words");
+    expect(f.args.onDraftChange).not.toHaveBeenCalled();
+    // Usable again: the same letter replaces the selection, as before.
+    Object.assign(f.field, { disabled: false });
+    expect(f.key("a").defaultPrevented).toBe(true);
+    expect(f.field.value).toBe("a");
+    expect(f.args.onDraftChange).toHaveBeenCalledExactlyOnceWith("a");
   });
 
   it.each(["ctrlKey", "altKey", "metaKey"])("preserves a letter with %s", modifier => {

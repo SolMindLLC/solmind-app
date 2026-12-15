@@ -7,7 +7,7 @@ import { ExplorerConversationTour } from "../ExplorerConversationTour";
 import { useConversationComposerFocus } from "../useConversationComposerFocus";
 import { cardState } from "../../../../tests/browser/connectedCardFixture";
 
-const hooks = vi.hoisted(() => ({ slots: [] as unknown[], cursor: 0 }));
+const hooks = vi.hoisted(() => ({ slots: [] as unknown[], cursor: 0, effects: [] as (() => unknown)[] }));
 vi.mock("../useConversationComposerFocus", () => ({ useConversationComposerFocus: vi.fn() }));
 vi.mock("react", async original => ({
   ...await original<typeof import("react")>(),
@@ -18,17 +18,19 @@ vi.mock("react", async original => ({
       hooks.slots[index] = typeof next === "function" ? next(hooks.slots[index]) : next;
     }];
   },
-  useRef: () => ({ current: null }),
-  useEffect: () => {},
+  useRef: (initial: unknown) => ({ current: initial ?? null }),
+  useEffect: (effect: () => unknown) => { hooks.effects.push(effect); },
 }));
 type Props = { children?: ReactNode; choicesDismissed?: boolean; actions?: ConnectedConversationActions;
-  onClose?: () => void; opener?: HTMLElement | null; onShowTour?: () => void };
+  onClose?: () => void; opener?: HTMLElement | null; onShowTour?: (invoker: HTMLElement) => void;
+  returnTo?: { current: unknown }; openerLeaving?: boolean; type?: string;
+  onClick?: (event: { currentTarget: unknown }) => void };
 function elements(node: ReactNode): ReactElement<Props>[] {
   return Children.toArray(node).flatMap(child => isValidElement<Props>(child)
     ? [child, ...elements(child.props.children)] : []);
 }
 beforeEach(() => {
-  hooks.slots = []; hooks.cursor = 0; vi.stubGlobal("fetch", vi.fn());
+  hooks.slots = []; hooks.cursor = 0; hooks.effects = []; vi.stubGlobal("fetch", vi.fn());
   vi.stubGlobal("HTMLElement", class Element {});
   vi.stubGlobal("document", { activeElement: null });
 });
@@ -50,13 +52,37 @@ describe("Fixed tour choice interception", () => {
       atMessageCapacity: false, ...overrides };
     const actions: ConnectedConversationActions = { onReload: vi.fn(), onRetry: vi.fn(), onDraftChange: vi.fn(),
       onSend: vi.fn(), onReviewEnd: vi.fn(), onConfirmEnd: vi.fn(), onKeepOpen: vi.fn(), onCommand: vi.fn(), onReplyChoice: vi.fn() };
+    const headingRef = { current: null as HTMLHeadingElement | null };
     const render = () => {
       hooks.cursor = 0;
-      return ExplorerConversationConnectedScreen({ view, actions, composerRef: { current: null }, headingRef: { current: null } });
+      return ExplorerConversationConnectedScreen({ view, actions, composerRef: { current: null }, headingRef });
     };
-    const choose = (label: string) => elements(render()).find(element => element.props.choicesDismissed !== undefined)!
-      .props.actions!.onReplyChoice(label);
-    return { render, choose, actions, view };
+    // What the reply-choice button does: it hands itself over with its label.
+    const choose = (label: string, invoker?: unknown) => elements(render()).find(element => element.props.choicesDismissed !== undefined)!
+      .props.actions!.onReplyChoice(label, invoker as HTMLElement | undefined);
+    // Draws the conversation area itself and presses the real "Show me around" button under the welcome.
+    const pressWelcomeButton = (button: unknown) => {
+      const area = elements(render()).find(element => element.props.onShowTour !== undefined)!;
+      // Its own state is kept apart from the screen's.
+      hooks.cursor = 800;
+      const drawn = (area.type as unknown as (props: Props) => ReactNode)(area.props);
+      const found = elements(drawn).filter(element => element.type === "button" && element.props.children === "Show me around");
+      expect(found).toHaveLength(1);
+      found[0].props.onClick!({ currentTarget: button });
+    };
+    const shown = () => elements(render()).find(element => element.type === ExplorerConversationTour);
+    // Runs the shown tour as the page would, then closes it: its effects, the latest "leaving" answer, its cleanup.
+    const closeShownTour = () => {
+      const props = shown()!.props as Parameters<typeof ExplorerConversationTour>[0];
+      hooks.effects = [];
+      hooks.cursor = 900;
+      ExplorerConversationTour(props);
+      const [open, , keepLeaving] = hooks.effects;
+      const cleanup = open() as () => void;
+      keepLeaving();
+      cleanup();
+    };
+    return { render, choose, pressWelcomeButton, shown, closeShownTour, actions, view, headingRef };
   }
 
   it.each(["none", "End Session", "tour", "Waypoint offer"])(
@@ -88,7 +114,7 @@ describe("Fixed tour choice interception", () => {
     vi.stubGlobal("HTMLElement", Element);
     vi.stubGlobal("document", { activeElement: opener });
     const f = setup();
-    f.choose("Show me around");
+    f.choose("Show me around", opener);
     const tour = elements(f.render()).find(element => element.type === ExplorerConversationTour);
     expect(tour).toBeDefined();
     expect(tour!.props.opener).toBe(opener);
@@ -98,6 +124,116 @@ describe("Fixed tour choice interception", () => {
     expect(f.view.sendSequence).toBe(0);
     for (const action of Object.values(f.actions)) expect(action).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  // Review 893, finding 7; review 896, finding 8; review 899, finding 3. The tour is opened with the real
+  // welcome button during the first Send's wait, with the focus on the page itself (a tap that moved none).
+  it("opened by the real welcome button during the first wait: stays open across the first saved number, and closing returns focus to the title before and after the reply", () => {
+    class Element { isConnected = true; focus = vi.fn(); }
+    const page = new Element();
+    const button = new Element();
+    const title = new Element();
+    vi.stubGlobal("HTMLElement", Element);
+    vi.stubGlobal("document", { activeElement: page, body: page, documentElement: new Element() });
+    const waiting = { awaitingReply: true, busy: true, held: true, sendingMessage: "An invented first message.", sendingFromComposer: true };
+    const f = setup(waiting, { conversationId: null, revision: 0, messages: [], sessionStatus: null });
+    f.headingRef.current = title as unknown as HTMLHeadingElement;
+    f.pressWelcomeButton(button);
+    expect(f.shown()).toBeDefined();
+    expect(f.shown()!.props.opener).toBe(button);
+    expect(f.shown()!.props.returnTo).toBe(f.headingRef);
+    // Closing before the reply: the button is still on screen but the reply will remove it.
+    expect(f.shown()!.props.openerLeaving).toBe(true);
+    f.closeShownTour();
+    expect(button.focus).not.toHaveBeenCalled();
+    expect(title.focus).toHaveBeenCalledTimes(1);
+    // The first reply arrives: the conversation has its number and its first messages, nothing is awaited
+    // any more, and the welcome with its button is gone.
+    const saved = cardState({ providerState: "available", compassSuggestionReplies: "available" });
+    const withState = (state: typeof saved) => Object.assign(f.view as { state: unknown }, { state });
+    withState(saved);
+    Object.assign(f.view as Record<string, unknown>, { awaitingReply: false, busy: false, held: false, sendingMessage: null, sendingFromComposer: false });
+    button.isConnected = false;
+    f.render();
+    expect(f.shown()).toBeDefined();
+    expect(f.shown()!.props.opener).toBe(button);
+    expect(f.shown()!.props.openerLeaving).toBe(false);
+    // Closing after the reply: the button has left the screen.
+    f.closeShownTour();
+    expect(button.focus).not.toHaveBeenCalled();
+    expect(title.focus).toHaveBeenCalledTimes(2);
+    // The same conversation again: still open.
+    withState({ ...saved, revision: saved.revision + 2 });
+    f.render();
+    expect(f.shown()).toBeDefined();
+    // Another conversation: closed, as before.
+    withState({ ...saved, conversationId: "90000000-0000-4000-8000-000000000009" });
+    f.render();
+    expect(f.shown()).toBeUndefined();
+    for (const action of Object.values(f.actions)) expect(action).not.toHaveBeenCalled();
+  });
+
+  it("the real welcome button with nothing being sent: the button stays the opener and takes the focus back on close", () => {
+    class Element { isConnected = true; focus = vi.fn(); }
+    const page = { activeElement: null as unknown, body: new Element(), documentElement: new Element() };
+    page.activeElement = page.body;
+    const button = new Element();
+    button.focus = vi.fn(() => { page.activeElement = button; });
+    const title = new Element();
+    vi.stubGlobal("HTMLElement", Element);
+    vi.stubGlobal("document", page);
+    const f = setup({ sendUnavailable: true }, { conversationId: null, revision: 0, messages: [], sessionStatus: null });
+    f.headingRef.current = title as unknown as HTMLHeadingElement;
+    f.pressWelcomeButton(button);
+    expect(f.shown()!.props.opener).toBe(button);
+    expect(f.shown()!.props.openerLeaving).toBe(false);
+    f.closeShownTour();
+    expect(button.focus).toHaveBeenCalledOnce();
+    expect(title.focus).not.toHaveBeenCalled();
+  });
+
+  // Review 899, finding 2: only a button that handed itself over is the opener.
+  it("never infers the opener from where the focus is: a reply choice with no button handed over returns to the title", () => {
+    class Element { isConnected = true; focus = vi.fn(); }
+    const unrelated = new Element();
+    const title = new Element();
+    vi.stubGlobal("HTMLElement", Element);
+    // A screen reader activated the choice while the focus was on another control (here: any element).
+    vi.stubGlobal("document", { activeElement: unrelated, body: new Element(), documentElement: new Element() });
+    const f = setup();
+    f.headingRef.current = title as unknown as HTMLHeadingElement;
+    f.choose("Show me around");
+    expect(f.shown()!.props.opener).toBeNull();
+    expect(f.shown()!.props.returnTo).toBe(f.headingRef);
+    // A reply choice is not the welcome's button: it is not marked as leaving, also while a Send is awaited.
+    expect(f.shown()!.props.openerLeaving).toBe(false);
+    Object.assign(f.view as { awaitingReply: boolean }, { awaitingReply: true });
+    expect(f.shown()!.props.openerLeaving).toBe(false);
+    f.closeShownTour();
+    expect(unrelated.focus).not.toHaveBeenCalled();
+    expect(title.focus).toHaveBeenCalledOnce();
+  });
+
+  it("takes the reply-choice button that handed itself over as the opener, wherever the focus is", () => {
+    class Element { isConnected = true; focus = vi.fn(); }
+    const unrelated = new Element();
+    const choice = new Element();
+    vi.stubGlobal("HTMLElement", Element);
+    vi.stubGlobal("document", { activeElement: unrelated, body: new Element(), documentElement: new Element() });
+    const f = setup();
+    f.choose("Show me around", choice);
+    expect(f.shown()!.props.opener).toBe(choice);
+    expect(f.shown()!.props.openerLeaving).toBe(false);
+  });
+
+  it("still closes a tour opened on a saved conversation when that conversation is replaced or ends", () => {
+    const f = setup();
+    f.choose("Show me around");
+    const shown = () => elements(f.render()).find(element => element.type === ExplorerConversationTour);
+    expect(shown()).toBeDefined();
+    Object.assign(f.view as { ended: boolean }, { ended: true });
+    f.render();
+    expect(shown()).toBeUndefined();
   });
 
   it.each([{ held: true }, { sendUnavailable: true }, { atMessageCapacity: true }])(
@@ -127,7 +263,7 @@ describe("Fixed tour choice interception", () => {
     vi.stubGlobal("HTMLElement", Element);
     vi.stubGlobal("document", { activeElement: opener });
     const f = setup({ sendUnavailable: true }, { conversationId: null, revision: 0, messages: [], sessionStatus: null });
-    elements(f.render()).find(element => element.props.onShowTour !== undefined)!.props.onShowTour!();
+    f.pressWelcomeButton(opener);
     const tour = elements(f.render()).find(element => element.type === ExplorerConversationTour);
     expect(tour).toBeDefined();
     expect(tour!.props.opener).toBe(opener);

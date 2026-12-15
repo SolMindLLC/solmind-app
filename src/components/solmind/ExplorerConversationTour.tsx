@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import {
   EXPLORER_TOUR_BACK, EXPLORER_TOUR_CLOSE_REASON, EXPLORER_TOUR_INTRO, EXPLORER_TOUR_NEXT,
   EXPLORER_TOUR_STEPS, EXPLORER_TOUR_STEPS_LABEL, EXPLORER_TOUR_TITLE,
@@ -23,30 +23,51 @@ function keepFocusInTour(event: KeyboardEvent<HTMLDialogElement>) {
   }
 }
 
+// Where the focus goes when the tour closes: back to the control that opened it when that control is still on
+// screen, is not about to leave it and really took the focus; otherwise to the stable place "returnTo" holds
+// at that moment (the conversation title), so the focus never falls to the page (review 896, finding 8).
+function returnFocus(opener: HTMLElement | null, leaving: RefObject<boolean>,
+  returnTo: RefObject<HTMLElement | null> | undefined) {
+  if (opener?.isConnected && !leaving.current) {
+    opener.focus();
+    if (typeof document === "undefined" || document.activeElement === opener) return;
+  }
+  returnTo?.current?.focus();
+}
+
 // Local presentation only.
-export function ExplorerConversationTour({ opener, onClose }: Readonly<{
+// "openerLeaving": the opener is still on screen but will be removed shortly (the welcome's button while the
+// first Send awaits its reply), so focus must not return to it.
+export function ExplorerConversationTour({ opener, openerLeaving = false, returnTo, onClose }: Readonly<{
   opener: HTMLElement | null;
+  openerLeaving?: boolean;
+  returnTo?: RefObject<HTMLElement | null>;
   onClose: () => void;
 }>) {
   const [step, setStep] = useState({ index: 0, announce: false });
   const dialogRef = useRef<HTMLDialogElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const topicHeadingRef = useRef<HTMLHeadingElement>(null);
+  // The latest answer, read when the tour closes.
+  const leavingRef = useRef(openerLeaving);
   useEffect(() => {
     const dialog = dialogRef.current;
     dialog?.showModal();
     headingRef.current?.focus();
     return () => {
       dialog?.close();
-      if (opener?.isConnected) opener.focus();
+      returnFocus(opener, leavingRef, returnTo);
     };
-  }, [opener]);
+  }, [opener, returnTo]);
   useEffect(() => {
     if (step.announce) {
       topicHeadingRef.current?.focus({ preventScroll: true });
       topicHeadingRef.current?.scrollIntoView({ block: "start" });
     }
   }, [step]);
+  useEffect(() => {
+    leavingRef.current = openerLeaving;
+  }, [openerLeaving]);
   const current = EXPLORER_TOUR_STEPS[step.index];
   const showStep = (index: number) => {
     if (index !== step.index) setStep({ index, announce: true });

@@ -5,12 +5,12 @@ import { ExplorerConversationTour } from "../ExplorerConversationTour";
 import { EXPLORER_TOUR_STEPS } from "../../../lib/solmind/explorerConversationTour";
 
 const hooks = vi.hoisted(() => ({ step: { index: 0, announce: false }, refs: [] as { current: unknown }[], refIndex: 0,
-  effects: [] as (() => void | (() => void))[] }));
+  effects: [] as (() => void | (() => void))[], deps: [] as (readonly unknown[] | undefined)[] }));
 vi.mock("react", async original => ({
   ...await original<typeof import("react")>(),
   useState: () => { hooks.refIndex = 0; return [hooks.step, (value: typeof hooks.step) => { hooks.step = value; }]; },
   useRef: () => { const index = hooks.refIndex++; return hooks.refs[index] ?? (hooks.refs[index] = { current: null }); },
-  useEffect: (effect: () => void | (() => void)) => { hooks.effects.push(effect); },
+  useEffect: (effect: () => void | (() => void), deps?: readonly unknown[]) => { hooks.effects.push(effect); hooks.deps.push(deps); },
 }));
 
 type ElementProps = { children?: ReactNode; onClick?: () => void; role?: string; id?: string; className?: string;
@@ -30,10 +30,112 @@ function controls(tree: ReactNode) {
   return elements(tree).filter(element => element.type === "button"
     && !EXPLORER_TOUR_STEPS.some(step => step.title === element.props.children));
 }
-beforeEach(() => { hooks.step = { index: 0, announce: false }; hooks.refs = []; hooks.refIndex = 0; hooks.effects = []; vi.stubGlobal("fetch", vi.fn()); });
+beforeEach(() => { hooks.step = { index: 0, announce: false }; hooks.refs = []; hooks.refIndex = 0; hooks.effects = []; hooks.deps = []; vi.stubGlobal("fetch", vi.fn()); });
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Fixed conversation tour", () => {
+  // Review 893, finding 7: a stable place for the focus when the opener has left the screen.
+  it.each([
+    ["the opener while it is still on screen", true],
+    ["the stable target when the opener has left the screen", false],
+  ] as const)("returns focus on close to %s", (_name, connected) => {
+    const opener = { isConnected: connected, focus: vi.fn() };
+    const target = { focus: vi.fn() };
+    ExplorerConversationTour({ opener: opener as unknown as HTMLElement,
+      returnTo: { current: target as unknown as HTMLElement }, onClose: vi.fn() });
+    const close = hooks.effects[0]();
+    expect(close).toBeTypeOf("function");
+    (close as () => void)();
+    expect(opener.focus).toHaveBeenCalledTimes(connected ? 1 : 0);
+    expect(target.focus).toHaveBeenCalledTimes(connected ? 0 : 1);
+  });
+
+  // Review 896, finding 8.
+  it.each([
+    ["stays on the opener when it took the focus", true],
+    ["goes to the stable target when the opener did not take the focus", false],
+  ] as const)("checks that the focus move succeeded: %s", (_name, takes) => {
+    const page = { activeElement: null as unknown };
+    vi.stubGlobal("document", page);
+    const opener = { isConnected: true, focus: vi.fn(() => { if (takes) page.activeElement = opener; }) };
+    const target = { focus: vi.fn() };
+    ExplorerConversationTour({ opener: opener as unknown as HTMLElement,
+      returnTo: { current: target as unknown as HTMLElement }, onClose: vi.fn() });
+    (hooks.effects[0]() as () => void)();
+    expect(opener.focus).toHaveBeenCalledOnce();
+    expect(target.focus).toHaveBeenCalledTimes(takes ? 0 : 1);
+  });
+
+  it("returns focus to the stable target, not to an opener that is about to leave the screen", () => {
+    const opener = { isConnected: true, focus: vi.fn() };
+    const target = { focus: vi.fn() };
+    const props = { opener: opener as unknown as HTMLElement, returnTo: { current: target as unknown as HTMLElement }, onClose: vi.fn() };
+    // Opened while the opener was staying; a later render says it is leaving (the first Send was accepted).
+    ExplorerConversationTour({ ...props, openerLeaving: false });
+    const close = hooks.effects[0]() as () => void;
+    hooks.effects[2]();
+    hooks.effects = [];
+    ExplorerConversationTour({ ...props, openerLeaving: true });
+    hooks.effects[2]();
+    close();
+    expect(opener.focus).not.toHaveBeenCalled();
+    expect(target.focus).toHaveBeenCalledOnce();
+  });
+
+  // Review 903, minor finding: one mounted tour, drawn again as the screen changes, with each effect run as
+  // React runs it (after the first commit, then only when one of its dependencies changed).
+  function mountedTour(opener: unknown, target: unknown) {
+    const props = { opener: opener as HTMLElement, returnTo: { current: target as HTMLElement }, onClose: vi.fn() };
+    const committed: (readonly unknown[] | undefined)[] = [];
+    let close: (() => void) | undefined;
+    const draw = (openerLeaving: boolean) => {
+      hooks.effects = [];
+      hooks.deps = [];
+      ExplorerConversationTour({ ...props, openerLeaving });
+      hooks.effects.forEach((effect, index) => {
+        const deps = hooks.deps[index];
+        const last = committed[index];
+        const changed = !(index in committed) || deps === undefined || last === undefined ||
+          deps.length !== last.length || deps.some((value, at) => !Object.is(value, last[at]));
+        committed[index] = deps;
+        if (!changed) return;
+        const cleanup = effect();
+        if (index === 0) close = cleanup as () => void;
+      });
+    };
+    return { draw, close: () => close!() };
+  }
+
+  it("opened during a first Send that then fails: closing gives the focus back to the button, which is still on screen", () => {
+    const page = { activeElement: null as unknown };
+    vi.stubGlobal("document", page);
+    const opener = { isConnected: true, focus: vi.fn(() => { page.activeElement = opener; }) };
+    const target = { focus: vi.fn() };
+    const tour = mountedTour(opener, target);
+    // The welcome's button opened the tour while the first Send was awaited: the button was about to leave.
+    tour.draw(true);
+    // The Send failed: no reply arrives, the welcome and its button stay.
+    tour.draw(false);
+    tour.draw(false);
+    tour.close();
+    expect(opener.focus).toHaveBeenCalledOnce();
+    expect(target.focus).not.toHaveBeenCalled();
+  });
+
+  it("opened with nothing being sent, then a first Send starts: closing gives the focus to the stable target", () => {
+    const page = { activeElement: null as unknown };
+    vi.stubGlobal("document", page);
+    const opener = { isConnected: true, focus: vi.fn(() => { page.activeElement = opener; }) };
+    const target = { focus: vi.fn() };
+    const tour = mountedTour(opener, target);
+    tour.draw(false);
+    tour.draw(true);
+    tour.draw(true);
+    tour.close();
+    expect(opener.focus).not.toHaveBeenCalled();
+    expect(target.focus).toHaveBeenCalledOnce();
+  });
+
   it("shows each exact topic heading and announces only its complete ordered paragraphs", () => {
     const topics = [
       { title: "How the Compass works", paragraphs: [
@@ -88,7 +190,7 @@ describe("Fixed conversation tour", () => {
     const cleanup = hooks.effects[0]();
     expect(dialog.showModal).toHaveBeenCalledOnce();
     expect(heading.focus).toHaveBeenCalledOnce();
-    expect(hooks.effects).toHaveLength(2);
+    expect(hooks.effects).toHaveLength(3);
     const title = elements(tree).find(element => element.props.id === "conversation-tour-title");
     expect(title?.props["aria-describedby"]).toBe("conversation-tour-step");
     const announcements = elements(tree).filter(element => element.props.role === "status");
@@ -211,7 +313,8 @@ describe("Fixed conversation tour", () => {
       expect(heading?.props.tabIndex).toBe(-1);
       const node = { focus: vi.fn(), scrollIntoView: vi.fn() };
       heading!.props.ref!.current = node;
-      hooks.effects.at(-1)!();
+      // The step effect: the last but one since the tour also keeps the opener's "leaving" answer.
+      hooks.effects.at(-2)!();
       expect(node.focus).toHaveBeenCalledOnce();
       expect(node.scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: "start" });
     }

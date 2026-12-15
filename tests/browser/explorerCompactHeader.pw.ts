@@ -559,7 +559,14 @@ test("Retry by pointer, confirmed: focus waits on the title, then the reply take
   await typeAndSend(page);
   await expect(retryButton(page)).toBeVisible();
   const held = await holdNextRequest(page, COMMANDS_URL);
-  await retryButton(page).click();
+  // Focus is put elsewhere first, so that the press itself must move it to Retry (review 644, low; review
+  // 896, finding 11); then the click chooses Retry.
+  await title(page).focus();
+  await expect(title(page)).toBeFocused();
+  await retryButton(page).hover();
+  await page.mouse.down();
+  await expect(retryButton(page)).toBeFocused();
+  await page.mouse.up();
   await held.arrived;
   await expect(retryButton(page)).toHaveCount(0);
   await expect(title(page)).toBeFocused();
