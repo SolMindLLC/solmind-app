@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   createExplorerConversationContextBuilder,
   createGovernedExplorerConversationContextBuilder,
@@ -63,6 +63,10 @@ function authority() {
     }, requiredConsentDocumentIds: [uuid(16), uuid(15)],
   };
 }
+// Message times (item 2, 2026-12-14): the builder reads the clock for the time section of an ordinary reply's
+// context. A fixed clock (the Date object only; no timer is faked) keeps two builds of one context byte-identical.
+beforeAll(() => { vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-16T10:00:00.000Z") }); });
+afterAll(() => { vi.useRealTimers(); });
 function state(count = 2): ExplorerConversationState {
   return {
     version: EXPLORER_CONVERSATION_VERSION, conversationId: ids.conversationId,
@@ -1174,11 +1178,13 @@ describe("Chat step slice S3 saved Compass and Waypoint section (private AV3 ent
     const f = privateFixture(s3State()); const result = await f.build(f.input);
     const serialized = result.request.authorizedContext;
     const context = assembled(serialized);
-    expect(context.contractVersion).toBe("wi007-v0.1+onboarding-fields-v2+compass-v9");
+    // Message times (item 2, 2026-12-14): the revision ends in "+time-v1"; the Compass section keeps its bytes and
+    // the time section follows it directly.
+    expect(context.contractVersion).toBe("wi007-v0.1+onboarding-fields-v2+compass-v9+time-v1");
     expect(JSON.stringify(context.compassContext)).toBe(GOLDEN);
-    expect(serialized).toContain(`,"compassContext":${GOLDEN},"currentSessionMessages":`);
+    expect(serialized).toContain(`,"compassContext":${GOLDEN},"timeContext":${JSON.stringify(context.timeContext)},"currentSessionMessages":`);
     expect(Object.keys(context)).toEqual(["contractVersion", "aiRole", "actorRoleContext", "globalPolicy", "roleBehavior",
-      "crisisBehavior", "methodologyContext", "sessionContext", "approvedContinuity", "compassContext",
+      "crisisBehavior", "methodologyContext", "sessionContext", "approvedContinuity", "compassContext", "timeContext",
       "currentSessionMessages", "immediateExplorerMessage", "outputRequirements"]);
     expect(result.evidence.p_context_source_ids).toEqual([ids.messageId, authority().onboarding.responseId,
       f.config.methodologyContextPackVersionId, ...f.input.state.messages.map(message => message.id),
@@ -1367,7 +1373,11 @@ describe("Private AV3 classification-only context scope", () => {
       const expected = legacy.request.authorizedContext
         .replace(`"contractVersion":"${EXPLORER_CONVERSATION_CONTEXT_SELECTION_VERSION}"`,
           `"contractVersion":"${EXPLORER_PRIVATE_CONVERSATION_CONTEXT_SELECTION_VERSION}"`)
-        .replace(',"currentSessionMessages":', `,"compassContext":${GOLDEN},"currentSessionMessages":`);
+        // Message times (item 2): the time section, as built, directly after the Compass section. Its values are
+        // pinned with a fixed clock in __tests__/explorerTimeContext.test.ts; here everything around it is exact.
+        .replace(',"currentSessionMessages":', `,"compassContext":${GOLDEN},"timeContext":${
+          JSON.stringify(assembled(ordinary.request.authorizedContext).timeContext)},"currentSessionMessages":`);
+      expect(assembled(ordinary.request.authorizedContext).timeContext).toMatchObject({ version: "explorer-time-context.v1", setDown: [] });
       expect(ordinary.request.authorizedContext).toBe(expected);
       expect(ordinary.request.contextFingerprint).toBe(createHash("sha256").update(expected, "utf8").digest("hex").toUpperCase());
       expect(ordinary.evidence.p_context_source_ids).toEqual([
@@ -1776,7 +1786,7 @@ describe("offers build step 2: saved offers in the private v9 context", () => {
       expect(parseExplorerConversationState(history)).not.toBeNull();
       const f = privateFixture(history); const result = await f.build(f.input);
       const context = assembled(result.request.authorizedContext);
-      expect(context.contractVersion).toBe("wi007-v0.1+onboarding-fields-v2+compass-v9");
+      expect(context.contractVersion).toBe("wi007-v0.1+onboarding-fields-v2+compass-v9+time-v1");
       // 1. The same JSON value (the database compares the section as JSON, where key order carries no meaning).
       expect(context.compassContext).toEqual(JSON.parse(golden));
       // 2. The same bytes once keys are sorted the way the golden text lists them.
@@ -1885,10 +1895,10 @@ describe("offers build step 2: text limits through the real private builder and 
     return createPrivateExplorerConversationContextBuilder({ repository: { read: f.read }, configuration: f.config })({ ...f.input, mode });
   }
   it.each(["classification_and_reply", "classification_only"] as const)(
-    "admits a role text of exactly 25000 characters and refuses 25001 in %s", async mode => {
-      const admitted = await build("roleBehavior", 25000, mode);
-      expect(assembled(admitted.request.authorizedContext).roleBehavior.text).toBe("x".repeat(25000));
-      await expect(build("roleBehavior", 25001, mode)).rejects.toThrow();
+    "admits a role text of exactly 27000 characters and refuses 27001 in %s", async mode => {
+      const admitted = await build("roleBehavior", 27000, mode);
+      expect(assembled(admitted.request.authorizedContext).roleBehavior.text).toBe("x".repeat(27000));
+      await expect(build("roleBehavior", 27001, mode)).rejects.toThrow();
     });
   it.each(["classification_and_reply", "classification_only"] as const)(
     "still admits 20000 and refuses 20001 characters for the policy and crisis texts in %s", async mode => {

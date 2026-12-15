@@ -69,6 +69,13 @@ function blocked(reason: "excluded_identifier" | "excluded_content", value = ent
   return { status: "blocked", reason, entityType: value.entityType, entityId: value.entityId };
 }
 
+// Message times (item 2): a time section that goes with a context's messages.
+function timeSection(context: Record<string, unknown>) {
+  return { version: "explorer-time-context.v1",
+    messages: (context.currentSessionMessages as { order: number }[]).map(message => ({ order: message.order, sentAt: "2026-12-02T21:26:54Z" })),
+    immediate: { sentAt: "2026-12-02T21:40:00Z" }, backAfterThirtyMinutes: false, setDown: [] };
+}
+
 describe("provider-held pure Explorer exclusion matcher (synthetic data)", () => {
   it("accepts real S03A clean assembly without modifying input or manufacturing authority", () => {
     const input = fixture(); const before = JSON.stringify(input);
@@ -113,10 +120,14 @@ describe("provider-held pure Explorer exclusion matcher (synthetic data)", () =>
       priorityId: null, attentionId: id(8), recentRoute: [{ kind: "attention_changed", actor: "explorer", awaitingReply: false, pointId: id(8), label: "A saved synthetic point" }],
       waypoints: [{ id: id(9), title: "Synthetic", destination: "Synthetic", meaning: "Synthetic meaning", arrivalSignal: "Synthetic signal",
         stage: "formed", reachedEvidence: null }], drafts: [], immediateMessageIsReplyChoice: false };
+    // Message times (item 2): the time section stands beside the Compass section, under the revision ending "+time-v1".
     const withSection = (value: unknown) => {
       const ordered: Record<string, unknown> = {};
-      for (const [key, part] of Object.entries(base)) { ordered[key] = part; if (key === "approvedContinuity") ordered.compassContext = value; }
-      return JSON.stringify({ ...ordered, contractVersion: "wi007-v0.1+onboarding-fields-v2+compass-v9" });
+      for (const [key, part] of Object.entries(base)) {
+        ordered[key] = part;
+        if (key === "approvedContinuity") { ordered.compassContext = value; ordered.timeContext = timeSection(base); }
+      }
+      return JSON.stringify({ ...ordered, contractVersion: "wi007-v0.1+onboarding-fields-v2+compass-v9+time-v1" });
     };
     const clean = fixture(); clean.serializedContext = withSection(section);
     expect(inspectExplorerContextExclusions(clean)).toEqual({ status: "clear" });
@@ -130,11 +141,37 @@ describe("provider-held pure Explorer exclusion matcher (synthetic data)", () =>
     unavailable(other);
     // Round 2 (2026-11-03): the section is accepted only under its own contract version.
     for (const contractVersion of ["wi007-v0.1+onboarding-fields-v2", "wi007-v0.1+onboarding-fields-v2+compass-v1",
-      "wi007-v0.1+onboarding-fields-v2+compass-v2"]) {
+      "wi007-v0.1+onboarding-fields-v2+compass-v2", "wi007-v0.1+onboarding-fields-v2+compass-v9",
+      "wi007-v0.1+onboarding-fields-v2+compass-v9+memory-v1", "wi007-v0.1+onboarding-fields-v2+compass-v9+memory-v1+time-v1"]) {
       const wrongVersion = fixture();
       wrongVersion.serializedContext = JSON.stringify({ ...JSON.parse(withSection(section)), contractVersion });
       unavailable(wrongVersion);
     }
+  });
+
+  it("message times: accepts the time section only together with the Compass section, and inspects its strings", () => {
+    const base = JSON.parse(fixture().serializedContext) as Record<string, unknown>;
+    const compass = { version: "explorer-compass-context.v9", mode: "legacy_read_only", topics: [],
+      messageRefs: { history: (base.currentSessionMessages as { role: string; order: number }[]).filter(message => message.role === "explorer")
+        .map(message => ({ ref: `h${message.order}`, order: message.order })), immediate: "now" },
+      capacity: { originalsRemaining: 0, topicSlotsRemaining: 0, visibleSlotsRemaining: 0 },
+      points: [], priorityId: null, attentionId: null, recentRoute: [], waypoints: [], drafts: [], offers: [],
+      reachedOfferedWaypointIds: [], immediateMessageIsReplyChoice: false };
+    const version = "wi007-v0.1+onboarding-fields-v2+compass-v9+time-v1";
+    const both = fixture(); both.serializedContext = JSON.stringify({ ...base, contractVersion: version, compassContext: compass, timeContext: timeSection(base) });
+    expect(inspectExplorerContextExclusions(both)).toEqual({ status: "clear" });
+    // The time section without the Compass section, under either version.
+    for (const contractVersion of [version, base.contractVersion]) {
+      const alone = fixture(); alone.serializedContext = JSON.stringify({ ...base, contractVersion, timeContext: timeSection(base) });
+      unavailable(alone);
+    }
+    // The Compass section without the time section.
+    const without = fixture(); without.serializedContext = JSON.stringify({ ...base, contractVersion: version, compassContext: compass });
+    unavailable(without);
+    // A string inside the time section is inspected like any other.
+    const dirty = fixture(); dirty.serializedContext = JSON.stringify({ ...base, contractVersion: version, compassContext: compass,
+      timeContext: { ...timeSection(base), setDown: [{ stopRef: PRIVATE_CANARY, earlierDay: null }] } });
+    expect(inspectExplorerContextExclusions(dirty)).toEqual(blocked("excluded_content"));
   });
 
   it("checks even non-content string leaves rather than an incomplete text-property list", () => {
@@ -330,10 +367,14 @@ describe("offers build step 2: the exclusion matcher reads a waiting offer's wor
       offers: [{ id: id(10), kind: "change", waypointId: id(9), stage: "formed", suggestedInPreviousReply: true, title: "Synthetic offer",
         destination: "Synthetic", whyItMatters: "Synthetic meaning", arrivalSignal: "Synthetic signal" }],
       reachedOfferedWaypointIds: [], immediateMessageIsReplyChoice: false };
+    // Message times (item 2): the time section stands beside the Compass section, under the revision ending "+time-v1".
     const withSection = (value: unknown) => {
       const ordered: Record<string, unknown> = {};
-      for (const [key, part] of Object.entries(base)) { ordered[key] = part; if (key === "approvedContinuity") ordered.compassContext = value; }
-      return JSON.stringify({ ...ordered, contractVersion: "wi007-v0.1+onboarding-fields-v2+compass-v9" });
+      for (const [key, part] of Object.entries(base)) {
+        ordered[key] = part;
+        if (key === "approvedContinuity") { ordered.compassContext = value; ordered.timeContext = timeSection(base); }
+      }
+      return JSON.stringify({ ...ordered, contractVersion: "wi007-v0.1+onboarding-fields-v2+compass-v9+time-v1" });
     };
     const clean = fixture(); clean.serializedContext = withSection(section);
     expect(inspectExplorerContextExclusions(clean)).toEqual({ status: "clear" });

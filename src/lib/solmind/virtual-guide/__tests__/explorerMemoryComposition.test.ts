@@ -36,11 +36,15 @@ const H0 = id("e", 0), H1 = id("e", 1), H2 = id("e", 2);
 const SHA = "A".repeat(64);
 const ACTOR = { accountId: ID.actor, applicationSessionId: ID.app };
 const POLICY = { known: true, contractVersion: "explorer-conversation-safety.v1", restrictedLevel: null, adultReflectionStopped: false, version: 0 };
-const COMPASS_VERSION = "wi007-v0.1+onboarding-fields-v2+compass-v9";
-const MEMORY_VERSION = "wi007-v0.1+onboarding-fields-v2+compass-v9+memory-v1";
+// Message times (item 2, 2026-12-14): both ordinary-reply revisions end in "+time-v1" and carry the time section.
+const COMPASS_VERSION = "wi007-v0.1+onboarding-fields-v2+compass-v9+time-v1";
+const MEMORY_VERSION = "wi007-v0.1+onboarding-fields-v2+compass-v9+memory-v1+time-v1";
+// The two revisions before the time section; no longer built, refused everywhere.
+const OLD_COMPASS_VERSION = "wi007-v0.1+onboarding-fields-v2+compass-v9";
+const OLD_MEMORY_VERSION = "wi007-v0.1+onboarding-fields-v2+compass-v9+memory-v1";
 const BASE_VERSION = "wi007-v0.1+onboarding-fields-v2";
 type Evidence = { notes: unknown[]; stops: { ref: string; id: string; kind: string; scope: string | null; topicId: string | null; label: string | null;
-  candidates: { id: string; sourceMessageIds: string[] }[] | null }[];
+  candidates: { id: string; sourceMessageIds: string[] }[] | null; setDownLocalDate: string | null }[];
   question: { id: string; kind: string; stopRef: string | null; noteId: string | null } | null;
   // Round 8: the outstanding requests, always present.
   outstanding: { kind: string; scope: string | null; topicId: string | null; label: string | null }[] };
@@ -48,9 +52,9 @@ function evidence(question: Evidence["question"] = { id: QUESTION, kind: "clarif
   return {
     notes: [{ id: NOTE, version: 2, whoseWords: "explorer_words", highlight: false, state: "current", notImportant: false, sourceMessageIds: [H0] },
       { id: OTHER_NOTE, version: 1, whoseWords: "virtual_guide_reading", highlight: true, state: "current", notImportant: false, sourceMessageIds: [H2] }],
-    stops: [{ ref: "s1", id: STOP, kind: "non_use", scope: "material", topicId: null, label: "the hospital stay", candidates: null },
+    stops: [{ ref: "s1", id: STOP, kind: "non_use", scope: "material", topicId: null, label: "the hospital stay", candidates: null, setDownLocalDate: null },
       { ref: "s2", id: PENDING, kind: "non_use_pending", scope: null, topicId: null, label: "something about her sister",
-        candidates: [{ id: CAND_A, sourceMessageIds: [H0] }, { id: CAND_B, sourceMessageIds: [H2] }] }],
+        candidates: [{ id: CAND_A, sourceMessageIds: [H0] }, { id: CAND_B, sourceMessageIds: [H2] }], setDownLocalDate: null }],
     question,
     outstanding: [],
   };
@@ -73,8 +77,16 @@ function memorySection(source: Evidence) {
     question: source.question };
 }
 // The authorized context as the composition sees it: only the parts the mapper and the pinned-text check read.
+// The time section that goes with HISTORY (item 2): one entry for each message, the immediate time a few seconds
+// later, so the thirty-minute flag is false; one set-down entry for each "not now" stop of the evidence.
+function timeSection(source: Evidence | null) {
+  return { version: "explorer-time-context.v1",
+    messages: HISTORY.map((message, order) => ({ order, sentAt: message.createdAt })),
+    immediate: { sentAt: "2026-10-25T18:00:09Z" }, backAfterThirtyMinutes: false,
+    setDown: (source?.stops ?? []).filter(stop => stop.kind === "not_now").map(stop => ({ stopRef: stop.ref, earlierDay: null })) };
+}
 function contextJson(options: { messageId: string; body?: string; mode?: string; memory?: Evidence | null; contractVersion?: string;
-  layers?: Record<string, unknown> }): string {
+  layers?: Record<string, unknown>; time?: false }): string {
   const reply = (options.mode ?? "classification_and_reply") === "classification_and_reply";
   const memory = options.memory ?? null;
   return JSON.stringify({
@@ -84,6 +96,7 @@ function contextJson(options: { messageId: string; body?: string; mode?: string;
       topics: [{ id: TOPIC, label: "Loss of loved ones", pointId: null, supportCount: 1, countedRefs: ["h0"] }],
       messageRefs: { history: [{ ref: "h0", order: 0 }, { ref: "h2", order: 2 }], immediate: "now" }, recentRoute: [] } } : {}),
     ...(reply && memory !== null ? { memoryContext: memorySection(memory) } : {}),
+    ...(reply && options.time !== false ? { timeContext: timeSection(memory) } : {}),
     currentSessionMessages: HISTORY.map((message, order) => ({ messageId: message.id, order,
       role: message.role === "explorer" ? "explorer" : "solmind_virtual_guide", content: message.body })),
     immediateExplorerMessage: { messageId: options.messageId, content: options.body ?? NOW_BODY },
@@ -468,6 +481,17 @@ describe("memory step 2: one Send from message to settlement (stand-in AI)", () 
       // Evidence supplied, section of another version.
       { memory: evidence(), context: (built, layers) => contextJson({ ...built, memory: evidence(), layers })
         .replace('"explorer-memory-context.v1"', '"explorer-memory-context.v0"') },
+      // Message times (item 2): a reply context without the time section, with and without memory.
+      { memory: null, context: (built, layers) => contextJson({ ...built, memory: null, layers, time: false }) },
+      { memory: evidence(), context: (built, layers) => contextJson({ ...built, memory: evidence(), layers, time: false }) },
+      // The time section of another version.
+      { memory: evidence(), context: (built, layers) => contextJson({ ...built, memory: evidence(), layers })
+        .replace('"explorer-time-context.v1"', '"explorer-time-context.v0"') },
+      // The two revisions from before the time section, with the time section and without it.
+      { memory: null, context: (built, layers) => contextJson({ ...built, memory: null, contractVersion: OLD_COMPASS_VERSION, layers }) },
+      { memory: null, context: (built, layers) => contextJson({ ...built, memory: null, contractVersion: OLD_COMPASS_VERSION, layers, time: false }) },
+      { memory: evidence(), context: (built, layers) => contextJson({ ...built, memory: evidence(), contractVersion: OLD_MEMORY_VERSION, layers }) },
+      { memory: evidence(), context: (built, layers) => contextJson({ ...built, memory: evidence(), contractVersion: OLD_MEMORY_VERSION, layers, time: false }) },
     ];
     for (const item of wrong) {
       const holder: { layers: Record<string, unknown> } = { layers: {} };
@@ -486,6 +510,13 @@ describe("memory step 2: one Send from message to settlement (stand-in AI)", () 
     holder.layers = f.layers;
     await commandExplorerPrivateConversation({ command: send("Some days I wish i wouldn't wake up."), dependencies: f.dependencies });
     expect(f.prepare).not.toHaveBeenCalled();
+    // Message times (item 2). Classification-only: a context that carries the time section is refused too.
+    const timeHolder: { layers: Record<string, unknown> } = { layers: {} };
+    const timed = fixture({ context: built => JSON.stringify({ ...JSON.parse(contextJson({ ...built, layers: timeHolder.layers })),
+      timeContext: timeSection(null) }) });
+    timeHolder.layers = timed.layers;
+    await commandExplorerPrivateConversation({ command: send("Some days I wish i wouldn't wake up."), dependencies: timed.dependencies });
+    expect(timed.prepare).not.toHaveBeenCalled();
     // The correct contexts of both modes are prepared.
     for (const body of [NOW_BODY, "Some days I wish i wouldn't wake up."]) {
       const good = fixture();
@@ -636,7 +667,7 @@ describe("memory step 2: one Send from message to settlement (stand-in AI)", () 
 describe("memory step 2, fix round: the question stop, the answer's target, order and caps", () => {
   const withQuestionStop = (question?: Evidence["question"]) => {
     const source = question === undefined ? evidence() : evidence(question);
-    source.stops.push({ ref: "s3", id: QUESTION_STOP, kind: "stop_questions", scope: null, topicId: null, label: null, candidates: null });
+    source.stops.push({ ref: "s3", id: QUESTION_STOP, kind: "stop_questions", scope: null, topicId: null, label: null, candidates: null, setDownLocalDate: null });
     return source;
   };
   // A2: "stop asking me things like that" is a stop.

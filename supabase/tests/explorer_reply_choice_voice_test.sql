@@ -294,8 +294,26 @@ begin
     union all select (s->>'id')::uuid from jsonb_array_elements(v->'stops') s
     union all select (v->'question'->>'id')::uuid where jsonb_typeof(v->'question')='object') y);
 end $$;
+-- Message times (item 2, 2026-12-14): an ordinary reply's context also carries the time section and the
+-- contract version that goes with it. The section is rebuilt here from the saved rows, as the inspector
+-- rebuilds it. The time of the immediate message is this transaction's start, cut to the second, and in a
+-- test that runs longer than eight minutes the clock less eight minutes (the inspector accepts 120 seconds
+-- ahead of and 600 seconds behind its own clock). tz_offset is the offset given to the prepare step.
+create function pg_temp.tim(ctx jsonb,tz_offset integer default null) returns jsonb language plpgsql stable as $$
+declare v jsonb;
+begin
+  if not ctx ? 'compassContext' then return ctx; end if;
+  select ai.solmind_memory_evidence_v1(st.actor_user_account_id,st.conversation_id) into v
+    from ai.explorer_conversation_state st
+    where st.conversation_id=(ctx->'sessionContext'->>'sessionId')::uuid;
+  return ctx||jsonb_build_object('contractVersion',case when ctx->>'contractVersion' like '%+time-v1'
+      then ctx->>'contractVersion' else (ctx->>'contractVersion')||'+time-v1' end,
+    'timeContext',ai.solmind_time_context_v1(v,ctx->'currentSessionMessages',
+      to_char(greatest(now(),clock_timestamp()-interval '480 seconds') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+      tz_offset));
+end $$;
 create function pg_temp.context_value(msg uuid,body text,classification_only boolean default false) returns jsonb language sql stable as $$
-  select pg_temp.mem(pg_temp.context_value_plain(msg,body,classification_only))
+  select pg_temp.tim(pg_temp.mem(pg_temp.context_value_plain(msg,body,classification_only)))
 $$;
 create temp table lifecycle_intent (
   slot integer primary key,revision integer,body text,serialization text,source_ids uuid[],authority text,
@@ -620,12 +638,13 @@ select ok((select count(*)=1 and bool_and(p.pronargs=40 and p.proargnames[38]='p
 select ok(not exists(select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
   where n.nspname='public' and p.proname='solmind_prepare_explorer_conversation_turn_v3' and p.pronargs=37),
   'CV: the replaced 37-argument overload is absent');
-select ok((select count(*)=2 and bool_and(p.pronargs=8 and p.proargnames[8]='p_reply_choice'
-  and p.pronargdefaults=1 and not p.prosecdef and p.proowner='postgres'::regrole
+select ok((select count(*)=2 and bool_and(p.pronargs=9 and p.proargnames[8]='p_reply_choice'
+  and p.proargnames[9]='p_utc_offset_minutes'
+  and p.pronargdefaults=2 and not p.prosecdef and p.proowner='postgres'::regrole
   and p.proconfig @> array['search_path=""','lock_timeout=2000ms'])
   from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='ai'
   and p.proname in ('solmind_inspect_explorer_context_v3','solmind_record_explorer_context_exclusion_v3')),
-  'CV: inspector and audited exclusion arm retain invoker isolation and bounded locking');
+  'CV: inspector and audited exclusion arm (nine arguments since message times: the offset follows the reply-choice claim) retain invoker isolation and bounded locking');
 select ok(not exists(select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
   cross join unnest(array['anon','authenticated','service_role']) r(name)
   where n.nspname='ai' and p.proname in ('solmind_immediate_reply_choice_v1',

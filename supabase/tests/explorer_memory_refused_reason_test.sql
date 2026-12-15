@@ -328,8 +328,28 @@ begin
     union all select (s->>'id')::uuid from jsonb_array_elements(v->'stops') s
     union all select (v->'question'->>'id')::uuid where jsonb_typeof(v->'question')='object') y);
 end $$;
-create function pg_temp.context_value(msg uuid,body text,classification_only boolean default false) returns jsonb language sql stable as $$
-  select pg_temp.mem(pg_temp.context_value_plain(msg,body,classification_only))
+-- Message times (item 2, 2026-12-14): an ordinary reply's context also carries the time section and the
+-- contract version that goes with it. The section is rebuilt here from the saved rows, as the inspector
+-- rebuilds it. The time of the immediate message is this transaction's start, cut to the second, and in a
+-- test that runs longer than eight minutes the clock less eight minutes (the inspector accepts 120 seconds
+-- ahead of and 600 seconds behind its own clock). tz_offset is the offset given to the prepare step.
+create function pg_temp.tim(ctx jsonb,tz_offset integer default null) returns jsonb language plpgsql stable as $$
+declare v jsonb;
+begin
+  if not ctx ? 'compassContext' then return ctx; end if;
+  select ai.solmind_memory_evidence_v1(st.actor_user_account_id,st.conversation_id) into v
+    from ai.explorer_conversation_state st
+    where st.conversation_id=(ctx->'sessionContext'->>'sessionId')::uuid;
+  return ctx||jsonb_build_object('contractVersion',case when ctx->>'contractVersion' like '%+time-v1'
+      then ctx->>'contractVersion' else (ctx->>'contractVersion')||'+time-v1' end,
+    'timeContext',ai.solmind_time_context_v1(v,ctx->'currentSessionMessages',
+      to_char(greatest(now(),clock_timestamp()-interval '480 seconds') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+      tz_offset));
+end $$;
+-- (Message times: tz_offset is the offset given to the prepare step; this fixture's default is -360, as
+-- prepare_private's is, and the fixture's direct inspector call passes the same -360.)
+create function pg_temp.context_value(msg uuid,body text,classification_only boolean default false,tz_offset integer default -360) returns jsonb language sql stable as $$
+  select pg_temp.tim(pg_temp.mem(pg_temp.context_value_plain(msg,body,classification_only)),tz_offset)
 $$;
 create temp table lifecycle_intent (
   slot integer primary key,revision integer,body text,serialization text,source_ids uuid[],authority text,
@@ -359,7 +379,7 @@ begin
     e:=methodology.resolve_effective(pg_temp.gid(1000),pg_temp.gid(23));
     classification_only:=policy->>'restrictedLevel' is not null or (policy->>'adultReflectionStopped')::boolean
       or lvl>=3 or minor_flag;
-    c:=pg_temp.compact(pg_temp.context_value(msg,b,classification_only));
+    c:=pg_temp.compact(pg_temp.context_value(msg,b,classification_only,tz_offset));
     select array_agg(distinct id order by id) into src from (
       select unnest(array[pg_temp.ik(),msg,pg_temp.gid(1001)]) id union all
       select m.ai_interaction_message_id from (select * from ai.ai_interaction_message
@@ -594,10 +614,22 @@ begin
     b,pg_temp.compact(coalesce(ctx,pg_temp.context_value(msg,b,false))),coalesce(ids,src),a->>'authorizationVersion',(policy->>'version')::bigint,
     'classification_and_reply',0,false,e->>'contentSha256',e->>'methodologyAuthorizationVersion');
 end $$;
-create function pg_temp.evidence() returns jsonb language sql as $$
+-- Message times: each stop of the read's evidence also carries setDownLocalDate (a date for a "not now"
+-- stop, null for every other kind). This fixture's comparisons are about the other fields, so evidence()
+-- leaves that key out; evidence_dated() is the read's evidence as it is.
+-- supabase/tests/explorer_message_times_test.sql checks the key itself.
+create function pg_temp.evidence_dated() returns jsonb language sql as $$
   select r.authority_context->'memoryEvidence' from public.solmind_read_explorer_conversation_v3(
     pg_temp.ac(),pg_temp.ap(),pg_temp.cv()) r
 $$;
+create function pg_temp.evidence() returns jsonb language plpgsql as $$
+declare v jsonb:=pg_temp.evidence_dated();
+begin
+  if v is null or jsonb_typeof(v) is distinct from 'object' or jsonb_typeof(v->'stops') is distinct from 'array'
+    then return v; end if;
+  return jsonb_set(v,'{stops}',coalesce((select jsonb_agg(s.value-'setDownLocalDate' order by s.ord)
+    from jsonb_array_elements(v->'stops') with ordinality s(value,ord)),'[]'::jsonb));
+end $$;
 create function pg_temp.usable(point uuid) returns boolean language sql stable as $$
   select ai.solmind_memory_point_usable_v1(point)
 $$;
@@ -621,7 +653,7 @@ begin
     union all select x from unnest(pg_temp.compass_source_ids()) x where with_compass
     union all select x from unnest(pg_temp.mem_ids(pg_temp.cv())) x where with_memory) s;
   return (select i.outcome from ai.solmind_inspect_explorer_context_v3(pg_temp.ac(),pg_temp.ap(),pg_temp.pf(),
-    pg_temp.rl(),pg_temp.cv(),pg_temp.compact(ctx),ids,false) i);
+    pg_temp.rl(),pg_temp.cv(),pg_temp.compact(ctx),ids,false,-360) i);
 end $$;
 create function pg_temp.with_stops(ctx jsonb,stops jsonb) returns jsonb language sql immutable as $$
   select jsonb_set(ctx,'{memoryContext,stops}',stops)
@@ -843,16 +875,19 @@ create trigger zz_test_b2_rows before insert on ai.explorer_memory_conversation_
 -- ---------------------------------------------------------------------------
 -- 0. What the two migrations leave installed.
 -- ---------------------------------------------------------------------------
+-- Message times (20261215000000_explorer_message_times.sql) restated five of the functions pinned here:
+-- the inspector, the methodology envelope check, the prepare step, the memory evidence and the memory
+-- section. Their pins below are the bodies of that migration; every other pin is unchanged.
 create temp table r4b_bodies(name text primary key,body_sha256 text not null);
 insert into r4b_bodies values
-  ('ai.solmind_inspect_explorer_context_v3','04433e840b648563ff8f2b0a1095fe382635744be1090faa301f616cf429f661'),
+  ('ai.solmind_inspect_explorer_context_v3','a0fcfa0be13b6a7bd2f54a22a670bc53f4cb9de3d7fe29bb94ac80d04f483101'),
   ('ai.solmind_memory_apply_reply_v1','84b74252caa80d89de508d0ed0ff3bcec1d24b0a3c51a5f6a6cf27c4c543cf17'),
   ('ai.solmind_memory_candidate_open_v1','2c375f73789047580f0e9efbb2780b1f7228d649d00d00eedd45895bc70400d4'),
   ('ai.solmind_memory_context_stops_match_v1','a413cdb3be96b718f6bbd36febf35af9c6e206bcd46b318fe075e5c48f5bc1ed'),
-  ('ai.solmind_memory_context_v1','db4168758f8a5d1410d2b25dc3fa4cf3122e7700924c809ed2b870e5b8115340'),
+  ('ai.solmind_memory_context_v1','4bb8e18f6da8e9bd659207288d6d745a59197bd968bb601885ed0a78fbd8519d'),
   ('ai.solmind_memory_conversation_usable_v1','44fe46fdb226b470463b4f374ae237ce16776b6763a00450be302d5d26db52ed'),
   ('ai.solmind_memory_derived_id_v1','54d43a55b5e748bfcfe1f21b9a021da7cdfba52122c362b9c9bcd99aac048c94'),
-  ('ai.solmind_memory_evidence_v1','f3681f9a0e2f521e244472b681e1428a73374544c8eb0e9e742fd1f095130a41'),
+  ('ai.solmind_memory_evidence_v1','934a0dd346a10c14f464bf2ff67734f7a4be8249eb653d3ac1715af3e9b90f84'),
   ('ai.solmind_memory_json_text_v1','862f15bf2111d1b50d9c8b9452ad6b7d2e3f20179281f4a7c46822d3efa6c531'),
   ('ai.solmind_memory_json_uuid_v1','2179135cb556a45d8186f2455b03187842df99fb3612c59d3c5fafc724c9c073'),
   ('ai.solmind_memory_label_fit_v1','9c6b16f6265c83fe3de884ed055ce49501c14a30c6aed757e5e379ef83540233'),
@@ -890,9 +925,9 @@ insert into r4b_bodies values
   ('ai.solmind_memory_source_refs_v1','5930a5b0b4a58917aa32df0577f2c955eb5167fcf3329493c600e27c2085eb58'),
   ('ai.solmind_memory_stop_open_v1','f3ee5423ddf24d9146ba1e989e6befd2958a844dd3768be2b506f9389d1972b8'),
   ('ai.solmind_memory_stop_recorded_v1','7bdf372bbef2958bee3903ffb94992981a8da589640ee673bc1933165c91c7c6'),
-  ('methodology.serialized_methodology_valid','55b30581ca4b0cb58c3f76747ba4a648746c59820f1139316a71be852d5780b1'),
+  ('methodology.serialized_methodology_valid','db68f20097be9f298c06f23afb9009d1dacbe79348a96fa9fbc573dfd3ff03ee'),
   ('public.solmind_ensure_explorer_conversation_v3','4a9405b0230bebf81e471576bdcf23fd4d616eb536984a7e98745a16c507e9f6'),
-  ('public.solmind_prepare_explorer_conversation_turn_v3','bf77d71a6f915e090612a5ad28ea231ac015e817b4b1c8a0c238e1c1e2252a06'),
+  ('public.solmind_prepare_explorer_conversation_turn_v3','cb90003fd69d99159f0d9f577f7522451597eb250421c057dcad2d7bc3223127'),
   ('public.solmind_read_explorer_conversation_v3','7132939247121f064fd4050705e5a075a184acfc1494118cb250a57b1d5fc2bb'),
   ('public.solmind_settle_explorer_conversation_turn_v4','2ad8330f8eaf5100fffe3639893fa6fc17ace25ddbe3a6d31b9cf406811309fe');
 create temp table restated_bodies(name text primary key,body_sha256 text not null);

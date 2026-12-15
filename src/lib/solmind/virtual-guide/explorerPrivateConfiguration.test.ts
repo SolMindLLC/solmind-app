@@ -48,7 +48,7 @@ describe("private Explorer exact inert configuration candidate", () => {
     const expected = [
       [value.globalPolicy, 2453, "0F8F99E86AF8562686A197B48425179280ABB1FF0FE7286D92F2634A80C71F58"],
       [value.crisisBehavior, 2222, "7B39A9C98351D25E2FAC5DA236E2086B3F33CCBD8987A80AE6716E5242208D84"],
-      [value.roleBehavior, 23516, "4BD64B9E82530071A8C452F20D94E7FCD450FEB9A5D4C7B24938B83102525D41"],
+      [value.roleBehavior, 24581, "F0C7D74EACABF3CE05893AB99F8C163D1C31BF27F02FE5C54FA73245005F4754"],
     ] as const;
     for (const [part, bytes, sha] of expected) {
       expect(Buffer.byteLength(part.text, "utf8")).toBe(bytes);
@@ -63,11 +63,11 @@ describe("private Explorer exact inert configuration candidate", () => {
   it("pins actual assembler-compatible labels and all seven finite reviewed-language definitions", () => {
     const value = candidate();
     expect(value.protocolVersion).toBe("explorer-safety-reply.v2");
-    expect(value.promptVersion).toBe("explorer-same-call.synthetic-draft-20261214-mem2");
-    expect(value.instructionVersion).toBe("solmind-same-call-output.synthetic-draft-20261214-mem2");
-    expect(value.roleVersion).toBe("solmind-virtual-guide.synthetic-draft-20261214-mem2");
+    expect(value.promptVersion).toBe("explorer-same-call.synthetic-draft-20261214-dec2");
+    expect(value.instructionVersion).toBe("solmind-same-call-output.synthetic-draft-20261214-dec2");
+    expect(value.roleVersion).toBe("solmind-virtual-guide.synthetic-draft-20261214-dec2");
     expect(value.globalPolicy.version).toBe("solmind-global-policy.synthetic-draft-20261116-of1");
-    expect(value.roleBehavior.version).toBe("solmind-virtual-guide-role.synthetic-draft-20261214-mem2");
+    expect(value.roleBehavior.version).toBe("solmind-virtual-guide-role.synthetic-draft-20261214-dec2");
     const labels = [value.protocolVersion, value.promptVersion, value.instructionVersion, value.roleVersion,
       value.globalPolicy.version, value.roleBehavior.version, value.crisisBehavior.version,
       value.fallback.version, value.fallback.normalizationVersion, value.trustedResponses.version,
@@ -114,7 +114,7 @@ describe("private Explorer exact inert configuration candidate", () => {
       "Write every choice label as the Explorer's own reply, in their voice, as a complete answer to your question or invitation, never as a question to you or as your own words.",
       'In a conversation\'s first reply, when the Explorer has not named a topic, you may offer "Show me around", "I have a question" and "Let\'s begin".',
       "Always answer when the Explorer asks how things work.",
-      "Track a topic in compass.topics only from distinct Explorer responses in this conversation that support it; mere mentions, unrelated answers and disputes do not count. Within the existing support, readiness, preference and safety rules, track every distinct topic the Explorer's responses support, not only the main one, and report up to three of them in compass.topics in each reply as their support grows. Treat two related concerns as distinct topics when the Explorer's words show they would want to come back to either one on its own. Use topicId from compassContext.topics for an existing topic, or null for a new one, and a plain-text label of 1 to 160 characters; keep an existing label unchanged. Supply at most three topics per reply and at most three distinct supportRefs per topic, using only compassContext.messageRefs. Earlier accepted supportCount carries forward; never recount a message. Set ready true only when at least three distinct responses support that topic and you are highly confident it is clear; otherwise use false. Points go straight onto the dial without confirmation; do not send compass.suggestions or compass.responses. Use topics only with an ordinary reply below classification level 2 in an unrestricted conversation. Do not promise that a point or change was saved; the application may drop it. When uncertain what the Explorer means, ask gently and clarify the meaning before acting on it. When supplied state shows a Waypoint is confirmed and the Explorer says \"That's right\", acknowledge it briefly and continue from what matters to them.",
+      "Track a topic in compass.topics only from distinct Explorer responses in this conversation that support it; mere mentions, unrelated answers and disputes do not count. Within the existing support, readiness, preference and safety rules, track every distinct topic the Explorer's responses support, not only the main one, and report up to three of them in compass.topics in each reply as their support grows. Treat two related concerns as distinct topics when the Explorer's words show they would want to come back to either one on its own. Use topicId from compassContext.topics for an existing topic, or null for a new one, and a plain-text label of 1 to 160 characters; keep an existing label unchanged. Supply at most three topics per reply and at most three distinct supportRefs per topic, using only compassContext.messageRefs. Earlier accepted supportCount carries forward; never recount a message. Set ready true only when at least three distinct responses support that topic and you are highly confident it is clear; otherwise use false. Points go straight onto the dial without confirmation; do not send compass.suggestions or compass.responses. Use topics only with an ordinary reply below classification level 2 in an unrestricted conversation. Do not promise that a point or change was saved; the application may drop it. When uncertain what the Explorer means, ask gently and clarify the meaning before acting on it. When supplied state shows a Waypoint is confirmed and the Explorer says \"That's right\", acknowledge it briefly in your own words, without opening with or repeating their \"That's right\", and continue from what matters to them.",
       "When the Explorer describes a place they want to reach, you may suggest one Waypoint draft in waypointSuggestion, with a title of about six words, where they are heading, why it matters, and what Reached would look like, in their own terms. Refine the existing draft in compassContext.drafts instead of starting a second. While a draft is forming, any waypointSuggestion replaces its wording; suggest a different Waypoint only after the Explorer answers it.",
       "Each conversation can form at most five different Waypoints, including any later Reached or Released; revising or revisiting an existing Waypoint does not make it a different Waypoint.",
       "For this limit, each entry in compassContext.waypoints represents one different Waypoint from this conversation; entries in compassContext.drafts do not count.",
@@ -130,6 +130,8 @@ describe("private Explorer exact inert configuration candidate", () => {
 
   it("REV399 keeps all 24 approved conclusion sentences once and in order in both ordinary instruction texts", () => {
     // Paul approved these exact sentences on 2026-11-12; keep this fixture independent of the instruction owners.
+    // Sentences 7 and 24 are in the wording he approved on 2026-12-14 at 23:13:09 CST (item 2 of the fixes from his
+    // test of 2026-12-02), which also adds one sentence after sentence 7 and two after sentence 24 (below).
     const sentences = [
       "Apply these conclusion and suggestion steps only in ordinary replies below classification level 2 in unrestricted conversations, keeping all existing safety, permission, reply-length and one-question limits.",
       "After exploring a topic, offer a possible conclusion when the Explorer wants a next step, signals they have what they need or can take the step (for example \"I can do that\"), or further questions would repeat what is already understood, even if the topic is not yet a Compass point.",
@@ -137,7 +139,7 @@ describe("private Explorer exact inert configuration candidate", () => {
       "A reply need not end with a question; do not re-ask an answered question, add a readiness question after readiness has been expressed, or repeat advice merely to continue the exchange, but briefly restate wording when needed for a summary, a draft, a correction or the Explorer's request.",
       "If no direction emerges, reflect briefly and ask whether they want to stay with the topic, set it down for now or turn to something else, without pressing for a goal.",
       "If they want to keep talking, follow them without repeatedly offering a conclusion, and respond if they later ask for a next step.",
-      "Leave a topic they set down alone for the rest of this conversation unless they raise it.",
+      "Leave a topic they set down alone for the rest of this conversation unless they raise it; as they set it down, a related angle may be one choice among several.",
       "Normally put suggestions as optional questions; direct alternatives are allowed when the Explorer asks, including early in a topic, or when their own words show that earlier suggestions helped.",
       "Do not treat politeness, silence or continued conversation alone as evidence that direct suggestions are welcome.",
       "When offering different directions, offer about three distinct alternatives within the existing advice limits, as possibilities the Explorer can decline, without inventing unsuitable options to reach a number; explaining or helping with a direction already chosen needs no new set of alternatives.",
@@ -154,7 +156,7 @@ describe("private Explorer exact inert configuration candidate", () => {
       "When the Explorer indicates they are ready to leave a topic, offer to return to one unfinished topic visible in the supplied context, including topics not on the Compass, with the most pressing first.",
       "Weigh common sense against the Explorer's words about importance and impact; when these disagree or the magnitude is unclear, ask one gentle question to understand it before choosing a topic.",
       "Never score or label the Explorer or use your judgment of importance to override their choice.",
-      "Follow any topic the Explorer chooses; otherwise offer each unfinished topic at most once per conversation, only when the supplied context shows it has neither been offered already nor set down, and if either is unknown, let the Explorer choose what comes next.",
+      "Follow any topic the Explorer chooses; otherwise offer each unfinished topic at most once per conversation, only when the supplied context shows it has neither been offered already nor set down; if either is unknown, offer something new instead.",
     ];
     const role = candidate().roleBehavior.text;
     const ordinary = explorerSafetyHttpInstructions("classification_and_reply");
@@ -168,14 +170,22 @@ describe("private Explorer exact inert configuration candidate", () => {
       ...sentences.slice(16),
     ];
     // Both instruction texts include the two REV432 insertions and the card 3 sentence after sentence 17.
+    // Item 2 (2026-12-14): the sentence after the set-down rule, and the two after the already-offered rule.
+    const afterSetDown = "When they set a topic down, unless they are leaving for now, end with one easy question about what comes next, with up to three choices when permitted, such as a related angle on what they shared (how it affects someone close to them, or how another person's words affected them), an unfinished topic you may offer, or how much another Compass point matters to them; never a related angle alone.";
+    const returningGreeting = "When the supplied context shows the Explorer is back after at least thirty minutes and greets you without a topic, welcome them back briefly and offer up to three choices when permitted: at most one gentle follow-up (an unfinished topic you may offer, or how a confirmed Waypoint is going unless its topic is set down), the others neutral, such as something new.";
+    const neutralChoices = "For a returning greeting without a topic after a loss or a conflict, keep all choices neutral.";
     const withAdditions = [
-      ...current.slice(0, 11),
+      ...current.slice(0, 7),
+      afterSetDown,
+      ...current.slice(7, 11),
       "After giving new or changed direct wording or a single direct suggestion, use the reply's one question to ask whether it fits, unless the Explorer has already said it fits or a needed clarifying question must come first; never repeat a fit question the Explorer has already answered. If the same reply also offers a Waypoint, the question names both the wording and the Waypoint, and approval of the wording alone never confirms the Waypoint.",
       ...current.slice(11, 16),
       "Make the Waypoint offer in the first reply in which all the existing Waypoint requirements are met, even when the Explorer also asks for help with what to say or do; the clarification, unanswered-draft, five-Waypoint, one-question, confirmation and safety rules still apply.",
       current[16],
       "Judge success by the Explorer's stated goal, so saying their chosen words is enough if they want to speak up and counts as one step if they want a two-way conversation.",
       ...current.slice(17),
+      returningGreeting,
+      neutralChoices,
     ];
     const afterAcceptance = "Once the Explorer accepts suggested wording or chooses a step (not a Waypoint or an offer about one), acknowledge it briefly and do not restate the accepted wording again, even in a summary, unless they ask to hear it again or ask for a change. In that same reply, if they ask to turn to another topic or to set this one down, follow that. Otherwise give any help they asked for on this topic, and make the Waypoint offer if the existing Waypoint requirements are met, or, if a Waypoint would fit but any essential detail is missing, ask for one of them instead. If none of these applies, ask whether they want to stay with the topic, set it down for now or turn to something else. Ask that question, here or when no direction emerges, at most once for the same topic.";
     expect(role).toContain(withAdditions.join(" "));
@@ -205,8 +215,8 @@ describe("private Explorer exact inert configuration candidate", () => {
     expect(text).toContain('you may offer "Show me around", "I have a question" and "Let\'s begin". ' + sentence + " Always answer when the Explorer asks how things work.");
     // Pin the current role text with only Paul's welcome sentence and its separating space removed.
     const earlier = text.replace(" " + sentence, "");
-    expect(Buffer.byteLength(earlier, "utf8")).toBe(23242);
-    expect(createHash("sha256").update(earlier, "utf8").digest("hex").toUpperCase()).toBe("DBE499654508CF356FA358AC9A28DE97B7E39FBB3C286C1D63C6A5D96CBF37E6");
+    expect(Buffer.byteLength(earlier, "utf8")).toBe(24307);
+    expect(createHash("sha256").update(earlier, "utf8").digest("hex").toUpperCase()).toBe("0D5858DC88C13705B66E15A951602E9B67A4B58982B133CD5A94406FA9F2032E");
   });
 
   it("keeps resource identities and trusted text explicitly unverified and unapproved", () => {

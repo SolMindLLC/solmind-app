@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createExplorerPrivateGovernedCapabilities } from "./explorerPrivateGovernedCapabilities";
 import { getExplorerPrivateConfigurationCandidate } from "./explorerPrivateConfiguration";
 import { bindMethodologySafetyScreenSubject } from "./methodologySafetyScreenContract";
@@ -24,7 +24,11 @@ const STATE = Object.freeze({ version: "explorer-conversation.v1" as const, conv
   waypointProjection: { kind: "current_heads" as const, limit: 20 as const, hasMore: false, totalHeads: 0 },
   revision: 0, pendingTurn: false, turnedDownLimitReached: false, waypointDraft: null, providerState: "unavailable" as const,
   messages: [], compassItems: [], priorityId: null, attentionId: null, waypoints: [] });
-function fixture() {
+// Message times (item 2, 2026-12-14): the builder reads the clock for the time section of an ordinary reply's
+// context. A fixed clock (the Date object only; no timer is faked) keeps two builds of one context byte-identical.
+beforeAll(() => { vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-16T10:00:00.000Z") }); });
+afterAll(() => { vi.useRealTimers(); });
+function fixture(now?: () => number) {
   const configuration = getExplorerPrivateConfigurationCandidate();
   if (!configuration) throw new Error("synthetic_configuration_missing");
   const subject = bindMethodologySafetyScreenSubject({ methodologyContextPackVersionId: VERSION, content: METHODOLOGY });
@@ -57,12 +61,37 @@ function fixture() {
   const input = { repository, methodologySource: source, packId: PACK, expectedScope: EXPECTED_SCOPE, configuration,
     acceptanceReceiptSha256: "D".repeat(64), sourceVerificationReceiptSha256: "E".repeat(64),
     resourceVerificationReceiptSha256: "F".repeat(64), modelPolicyVersion: "synthetic-model.v1", modelName: "gpt-5.6-luna",
-    resourcePolicyVersion: "synthetic-resources.v1", provider, renderer, operationalSignal };
+    resourcePolicyVersion: "synthetic-resources.v1", provider, renderer, operationalSignal,
+    ...(now === undefined ? {} : { now }) };
   const capabilities = createExplorerPrivateGovernedCapabilities(input);
   return { input, capabilities, configuration, selection, source, authority, row, read, write, provider, renderer, operationalSignal };
 }
 
 describe("explicit private governed capability composition with synthetic provenance", () => {
+  // Message times (item 2): the clock supplied to the factory reaches the governed builder through the actual
+  // wiring, and the time section it produces passes the adapter's pinned-text check.
+  it("message times: passes the supplied clock through to the time section of an ordinary reply", async () => {
+    const f = fixture(() => Date.parse("2026-11-04T09:40:00.500Z"));
+    const readiness = await f.capabilities.resolveOperationalReadiness(ACTOR, f.row);
+    if (!readiness) throw new Error("synthetic_readiness_missing");
+    const history = { ...STATE, messages: [
+      { id: uuid(50), role: "explorer" as const, body: "Synthetic saved message.", createdAt: "2026-11-04T09:00:00.123456+00:00" },
+      { id: uuid(53), role: "virtualGuide" as const, body: "Synthetic saved reply.", createdAt: "2026-11-04T09:10:00.000Z" }] };
+    const ids = { conversationId: STATE.conversationId, logicalOperationId: uuid(40), messageId: uuid(41),
+      snapshotId: uuid(42), invocationId: uuid(43), replyId: uuid(44) };
+    const command = { kind: "send" as const, operationId: uuid(45), expectedRevision: 0, body: "Hello", utcOffsetMinutes: -360 };
+    const ordinary = await f.capabilities.buildContext({ actor: ACTOR, row: f.row, state: history, command, ids, readiness,
+      mode: "classification_and_reply", signal: new AbortController().signal });
+    expect((JSON.parse(ordinary.request.authorizedContext) as { timeContext: unknown }).timeContext).toEqual({
+      version: "explorer-time-context.v1",
+      messages: [{ order: 0, sentAt: "2026-11-04T09:00:00Z" }, { order: 1, sentAt: "2026-11-04T09:10:00Z" }],
+      immediate: { sentAt: "2026-11-04T09:40:00Z" }, backAfterThirtyMinutes: true, setDown: [] });
+    expect(ordinary.request.authorizedContext).not.toContain("-360");
+    const reduced = await f.capabilities.buildContext({ actor: ACTOR, row: f.row, state: history, command, ids, readiness,
+      mode: "classification_only", signal: new AbortController().signal });
+    expect(reduced.request.authorizedContext).not.toContain("timeContext");
+    expect(reduced.request.authorizedContext).not.toContain("sentAt");
+  });
   it("creates only five explicit ports and resolves actual selected identities rather than inventing a pack/version", async () => {
     const f = fixture();
     expect(f.source.read).not.toHaveBeenCalled();
@@ -168,8 +197,11 @@ describe("explicit private governed capability composition with synthetic proven
     const ordinary = await f.capabilities.buildContext({ actor: ACTOR, row: f.row, state: populated, command, ids, readiness,
       mode: "classification_and_reply", signal: new AbortController().signal });
     const full = JSON.parse(ordinary.request.authorizedContext) as { contractVersion: string };
-    expect(full.contractVersion).toBe("wi007-v0.1+onboarding-fields-v2+compass-v9");
+    expect(full.contractVersion).toBe("wi007-v0.1+onboarding-fields-v2+compass-v9+time-v1");
     expect(Object.hasOwn(full, "compassContext")).toBe(true);
+    // Message times (item 2): an ordinary reply carries the time section; the crisis-check context above does not.
+    expect(Object.hasOwn(full, "timeContext")).toBe(true);
+    expect(Object.hasOwn(parsed, "timeContext")).toBe(false);
     expect(ordinary.evidence.p_context_source_ids).toContain(point);
     expect(f.provider.generate).not.toHaveBeenCalled(); expect(f.write).not.toHaveBeenCalled();
   });
@@ -241,12 +273,12 @@ describe("offers build step 2: admission of the complete context with the real c
       for (const key of ["globalPolicy", "roleBehavior", "crisisBehavior"] as const) {
         expect(context[key]).toEqual({ version: f.configuration[key].version, text: normal(f.configuration[key].text) });
       }
-      expect(context.roleBehavior.text.length).toBeLessThanOrEqual(25000);
+      expect(context.roleBehavior.text.length).toBeLessThanOrEqual(27000);
       expect(context.globalPolicy.text.length).toBeLessThanOrEqual(20000);
       expect(context.crisisBehavior.text.length).toBeLessThanOrEqual(20000);
       expect(context.methodologyContext.text).toBe(METHODOLOGY);
       if (mode === "classification_and_reply") {
-        expect(context.contractVersion).toBe("wi007-v0.1+onboarding-fields-v2+compass-v9");
+        expect(context.contractVersion).toBe("wi007-v0.1+onboarding-fields-v2+compass-v9+time-v1");
         expect(context.compassContext?.version).toBe("explorer-compass-context.v9");
         expect(context.compassContext?.offers).toEqual([{ id: offer, kind: "change", waypointId: waypoint, stage: "formed",
           suggestedInPreviousReply: true, title: "Synthetic offered title", destination: "Synthetic offered destination",

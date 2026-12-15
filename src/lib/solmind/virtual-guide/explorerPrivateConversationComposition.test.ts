@@ -33,7 +33,8 @@ function state(conversationId: string | null): ExplorerConversationState {
     messages: [], compassItems: [], priorityId: null, attentionId: null, waypoints: [] };
 }
 // Since chat step slice S3 (2026-11-03) the private context revision carries the saved Compass section.
-const PRIVATE_CONTEXT_VERSION = "wi007-v0.1+onboarding-fields-v2+compass-v9";
+// Message times (item 2, 2026-12-14): an ordinary reply's revision ends in "+time-v1" and carries the time section.
+const PRIVATE_CONTEXT_VERSION = "wi007-v0.1+onboarding-fields-v2+compass-v9+time-v1";
 function fixture(contextVersion?: string) {
   const configuration = getExplorerPrivateConfigurationCandidate(); if (!configuration) throw new Error("synthetic_candidate_missing");
   const readiness: ExplorerPrivateOperationalReadiness = { configuration, configurationFingerprint: SHA, modelName: "gpt-5.6-luna", modelPolicyVersion: "synthetic-model.v1",
@@ -98,6 +99,9 @@ function fixture(contextVersion?: string) {
           priorityId: null, attentionId: input.state.attentionId, recentRoute: [],
           waypoints: input.state.waypoints.map(point => ({ id: point.id, title: point.destination, destination: point.destination,
             meaning: point.meaning, arrivalSignal: point.arrivalSignal, stage: "formed", reachedEvidence: null })), drafts: [], immediateMessageIsReplyChoice: false } } : {}),
+        ...(includeCompass ? { timeContext: { version: "explorer-time-context.v1",
+          messages: input.state.messages.slice(-24).map((message, order) => ({ order, sentAt: message.createdAt.slice(0, 19) + "Z" })),
+          immediate: { sentAt: "2026-10-25T18:00:09Z" }, backAfterThirtyMinutes: false, setDown: [] } } : {}),
         immediateExplorerMessage: { messageId: input.ids.messageId, content: input.command.body }, outputRequirements: { format: "plain_text" } });
       return { request: { contractVersion: EXPLORER_SAFETY_REQUEST_VERSION, invocationId: input.ids.invocationId,
         explorerId: ID.explorer, sessionId: input.ids.conversationId, contextSnapshotId: input.ids.snapshotId,
@@ -1319,6 +1323,75 @@ describe("Send capacity after a saved Send result", () => {
       expect(f.prepare).toHaveBeenCalledTimes(stage === "prepare" ? 1 : 0);
     }
   });
+  // Message times (item 2): two overlapping copies of one Send can differ in the time their contexts carry, so
+  // prepare refuses the later copy as a conflict. The read with the operation decides what that copy is told.
+  // expectDecidingRead: the third read has exactly the arguments of the command's own first read, and those are
+  // this actor (account and application session) and this command's operation id and fingerprint.
+  function expectDecidingRead(read: { mock: { calls: unknown[] } }): void {
+    const calls = read.mock.calls as unknown[][];
+    expect(calls[0]).toEqual([ACTOR, { operationId: ID.operation, fingerprint: explorerConversationCommandFingerprint(send() as never) }]);
+    expect(calls[2]).toEqual(calls[0]);
+  }
+  it("returns the saved outcome when prepare reports a conflict and the read confirms the same Send was saved", async () => {
+    const f = fixture(); const original = f.read.getMockImplementation()!;
+    const saved = { ...state(ID.conversation), revision: 1, messages: [
+      { id: deriveExplorerPrivateTurnIds(ACTOR, ID.conversation, ID.operation).messageId, role: "explorer", body: "Synthetic ordinary message.", createdAt: "2026-11-06T10:00:00Z" },
+      { id: deriveExplorerPrivateTurnIds(ACTOR, ID.conversation, ID.operation).replyId, role: "virtualGuide", body: "The saved reply.", createdAt: "2026-11-06T10:01:00Z" }] };
+    f.prepare.mockResolvedValue({ outcome: "operation_conflict" });
+    f.read.mockImplementationOnce(original).mockImplementationOnce(original)
+      .mockImplementationOnce(async () => ({ outcome: "exact_replay", conversation_state: saved, policy_state: POLICY }));
+    const output = await commandExplorerPrivateConversation({ command: send(), dependencies: f.dependencies });
+    expect(output.assistance).toBeNull();
+    expect(output.result.ok && output.result.state.messages.map(message => message.body)).toEqual(["Synthetic ordinary message.", "The saved reply."]);
+    // The deciding read is for the same actor and the same operation as the command's own first read; no provider
+    // call and no settlement follow.
+    expect(f.read).toHaveBeenCalledTimes(3);
+    expectDecidingRead(f.read);
+    expect(f.prepare).toHaveBeenCalledOnce();
+    expect(f.generate).not.toHaveBeenCalled(); expect(f.settle).not.toHaveBeenCalled();
+  });
+  it("returns the waiting turn, with no notice, when the read shows the first copy still waiting for its reply", async () => {
+    // The likeliest real case: the copies overlap by about a second and a reply takes longer than that.
+    const f = fixture(); const original = f.read.getMockImplementation()!;
+    const waiting = { ...state(ID.conversation), revision: 1, pendingTurn: true, messages: [
+      { id: deriveExplorerPrivateTurnIds(ACTOR, ID.conversation, ID.operation).messageId, role: "explorer", body: "Synthetic ordinary message.", createdAt: "2026-11-06T10:00:00Z" }] };
+    f.prepare.mockResolvedValue({ outcome: "operation_conflict" });
+    f.read.mockImplementationOnce(original).mockImplementationOnce(original)
+      .mockImplementationOnce(async () => ({ outcome: "exact_replay", conversation_state: waiting, policy_state: POLICY }));
+    const output = await commandExplorerPrivateConversation({ command: send(), dependencies: f.dependencies });
+    expect(output.assistance).toBeNull();
+    expect(output.result.ok && output.result.state.pendingTurn).toBe(true);
+    expect(output.result.ok && output.result.state.messages.map(message => message.body)).toEqual(["Synthetic ordinary message."]);
+    expect(f.read).toHaveBeenCalledTimes(3);
+    expectDecidingRead(f.read);
+    expect(f.prepare).toHaveBeenCalledOnce();
+    expect(f.generate).not.toHaveBeenCalled(); expect(f.settle).not.toHaveBeenCalled();
+  });
+  // "operation_conflict" and "denied" are what the repository returns when the read itself refuses (another
+  // command or another session under this operation id; an expired sign-in).
+  it.each(["another answer", "an operation_conflict answer", "a denied answer", "a failed read", "a replay of another conversation",
+    "a replay whose state cannot be read"] as const)(
+    "keeps the failed-preparation notice when prepare reports a conflict and the read gives %s", async reading => {
+      const f = fixture(); const original = f.read.getMockImplementation()!;
+      f.prepare.mockResolvedValue({ outcome: "operation_conflict" });
+      f.read.mockImplementationOnce(original).mockImplementationOnce(original);
+      // Another conversation's saved Send under this operation: its messages must not come back for this Send.
+      const OTHER_CONVERSATION = "00000000-0000-4000-8000-0000000000aa";
+      const elsewhere = { ...state(OTHER_CONVERSATION), revision: 1, messages: [
+        { id: deriveExplorerPrivateTurnIds(ACTOR, OTHER_CONVERSATION, ID.operation).messageId, role: "explorer", body: "Words saved in another conversation.", createdAt: "2026-11-06T10:00:00Z" }] };
+      if (reading === "a failed read") f.read.mockImplementationOnce(async () => { throw new Error("synthetic_read_failure"); });
+      else if (reading === "a replay of another conversation") f.read.mockImplementationOnce(async () => ({ outcome: "exact_replay", conversation_state: elsewhere, policy_state: POLICY }));
+      else if (reading === "a replay whose state cannot be read") f.read.mockImplementationOnce(async () => ({ outcome: "exact_replay", conversation_state: { unreadable: true }, policy_state: POLICY }));
+      else if (reading === "an operation_conflict answer") f.read.mockImplementationOnce(async () => ({ outcome: "operation_conflict", conversation_state: null }));
+      else if (reading === "a denied answer") f.read.mockImplementationOnce(async () => ({ outcome: "denied", conversation_state: null }));
+      else f.read.mockImplementationOnce(original);
+      const output = await commandExplorerPrivateConversation({ command: send(), dependencies: f.dependencies });
+      expect(output.assistance).toMatchObject({ kind: "temporarily_unavailable", persisted: false });
+      expectDecidingRead(f.read);
+      expect(JSON.stringify(output)).not.toContain("Words saved in another conversation.");
+      expect(f.prepare).toHaveBeenCalledOnce();
+      expect(f.generate).not.toHaveBeenCalled(); expect(f.settle).not.toHaveBeenCalled();
+    });
   it("never turns an unavailable result into available", async () => {
     // A replay found by the first read and a failed settlement both keep reporting unavailable.
     const first = fixture(); const firstCheck = vi.fn(() => true);
@@ -2072,7 +2145,7 @@ describe("Crisis checks omit saved Compass context before preparation", () => {
   });
   it.each(["classification_only", "classification_and_reply"] as const)(
     "rejects wrong mode, revision, section or fingerprint for %s before prepare", async mode => {
-      for (const wrong of ["mode", "version", "section", "fingerprint"] as const) {
+      for (const wrong of ["mode", "version", "section", "fingerprint", "time", "timeVersion", "oldVersion"] as const) {
         const f = fixture(); if (mode === "classification_only") f.setPolicy({ ...POLICY, adultReflectionStopped: true });
         const buildContext: NonNullable<ExplorerPrivateConversationDependencies["buildContext"]> = async input => {
           const built = await f.dependencies.buildContext!(input); const envelope = JSON.parse(built.request.authorizedContext);
@@ -2081,6 +2154,18 @@ describe("Crisis checks omit saved Compass context before preparation", () => {
             if (mode === "classification_only") envelope.compassContext = null;
             else delete envelope.compassContext;
           }
+          // Message times (item 2): a reply context without the time section, or with one of another version, and a
+          // classification-only context with one, are refused; so is the reply revision from before the section.
+          if (wrong === "time") {
+            if (mode === "classification_only") envelope.timeContext = { version: "explorer-time-context.v1", messages: [],
+              immediate: { sentAt: "2026-10-25T18:00:09Z" }, backAfterThirtyMinutes: false, setDown: [] };
+            else delete envelope.timeContext;
+          }
+          if (wrong === "timeVersion") {
+            if (mode === "classification_only") envelope.timeContext = null;
+            else envelope.timeContext.version = "explorer-time-context.v0";
+          }
+          if (wrong === "oldVersion") envelope.contractVersion = "wi007-v0.1+onboarding-fields-v2+compass-v9";
           const authorizedContext = JSON.stringify(envelope);
           return { ...built, request: { ...built.request, authorizedContext,
             mode: wrong === "mode" ? mode === "classification_only" ? "classification_and_reply" : "classification_only" : mode,

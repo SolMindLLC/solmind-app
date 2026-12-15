@@ -104,6 +104,25 @@ against exact authorized invocation bytes and sends frozen mapped topics;
 retired settlement arguments are null for new calls. The repository closes
 the new parameter and validates the private evidence projection.
 
+Message times (2026-12-14, supabase/migrations/20261215000000_explorer_message_times.sql):
+every ordinary reply's context also carries timeContext (explorer-time-context.v1)
+after memoryContext and compassContext: each supplied message's sent time, the
+immediate time, backAfterThirtyMinutes, and earlierDay for each open "not now"
+stop, all worked out by the server. Ordinary contract versions end in +time-v1;
+classification-only is unchanged and never carries the section.
+explorerConversationContext.ts builds it; the memory evidence's server-only
+setDownLocalDate feeds it and never enters the context;
+ai.solmind_inspect_explorer_context_v3 (9 arguments, the ninth the Send's
+offset) rebuilds it with ai.solmind_time_context_v1 and refuses a difference.
+Paul approved the instruction words that use it on 2026-12-14 (23:13:09 CST);
+with them the role text may be 27,000 characters, in the application and in the
+inspector. earlierDay is true when the set-down date is before the Explorer's
+local date at the Send, false when it is the same day or later, null when
+unknown. Release: the migration, the application code and the approved words
+(the behaviour sentences, the time sentence and timeContext in the section
+list) go out together, in one release, with the application stopped; no part
+is released before the others. See the 2026-12-14 section of AGENTS.md.
+
 explorerConversationContract.ts parses automatic provenance and sanitized
 compassChanges with item/reply/revision checks. Historical fixtures missing both
 new fields normalize to legacy and empty changes; new database results require

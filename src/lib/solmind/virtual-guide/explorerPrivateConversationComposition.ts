@@ -2,8 +2,8 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { types } from "node:util";
 import { openAiReplyLimitMilliseconds, parseOpenAiModelName } from "./openAiModelConfiguration";
-import { EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION, EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION,
-  EXPLORER_MEMORY_CONTEXT_VERSION, parseExplorerMemoryEvidence } from "../context/explorerSafeContext";
+import { EXPLORER_COMPASS_TIME_CONTEXT_CONTRACT_VERSION, EXPLORER_MEMORY_TIME_CONTEXT_CONTRACT_VERSION,
+  EXPLORER_MEMORY_CONTEXT_VERSION, EXPLORER_TIME_CONTEXT_VERSION, parseExplorerMemoryEvidence } from "../context/explorerSafeContext";
 import {
   EXPLORER_CONVERSATION_VERSION, EXPLORER_CONVERSATION_LIMITS,
   parseExplorerConversationCommand, parseExplorerConversationResult, isExplorerConversationId,
@@ -39,8 +39,8 @@ export function mapExplorerCompassTopics(authorizedContext: string, topics: read
     const context = JSON.parse(authorizedContext);
     const section = context.compassContext;
     // Memory step 2: an ordinary reply's context carries the Compass section under either revision.
-    if ((context.contractVersion !== EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION &&
-      context.contractVersion !== EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION) || section?.mode !== "automatic") return null;
+    if ((context.contractVersion !== EXPLORER_COMPASS_TIME_CONTEXT_CONTRACT_VERSION &&
+      context.contractVersion !== EXPLORER_MEMORY_TIME_CONTEXT_CONTRACT_VERSION) || section?.mode !== "automatic") return null;
     const refs = new Map<string, string>([["now", context.immediateExplorerMessage.messageId]]);
     for (const reference of section.messageRefs.history) {
       const message = context.currentSessionMessages.find((message: { order: number }) => message.order === reference.order);
@@ -141,7 +141,7 @@ export function mapExplorerMemory(input: Readonly<{ authorizedContext: string; e
   try {
     const context = JSON.parse(input.authorizedContext);
     const section = context.memoryContext;
-    if (context.contractVersion !== EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION ||
+    if (context.contractVersion !== EXPLORER_MEMORY_TIME_CONTEXT_CONTRACT_VERSION ||
         section?.version !== EXPLORER_MEMORY_CONTEXT_VERSION) return null;
     const evidence = parseExplorerMemoryEvidence(input.evidence);
     if (evidence === null) return null;
@@ -554,6 +554,8 @@ export function adaptPrivateGovernedExplorerContextBuilder(
 // Memory step 2: the memory section is present exactly when the mode is classification_and_reply and the read that
 // fed the builder supplied memory evidence (memoryEvidenceSupplied); then the memory revision is required. A
 // classification-only context never carries it, and a reply context without evidence keeps the Compass revision.
+// Message times (item 2, 2026-12-14): a reply context always carries the time section, with its version, under the
+// two revisions that end in "+time-v1"; a classification-only context never carries it.
 function pinnedPolicyText(serialization: string, configuration: ExplorerPrivateConfigurationCandidate,
   mode: ExplorerSafetyReplyRequest["mode"], memoryEvidenceSupplied: boolean): boolean {
   try {
@@ -562,15 +564,18 @@ function pinnedPolicyText(serialization: string, configuration: ExplorerPrivateC
     const context = envelope as Record<string, unknown>;
     if (mode === "classification_only") {
       if (context.contractVersion !== "wi007-v0.1+onboarding-fields-v2" || Object.hasOwn(context, "compassContext") ||
-        Object.hasOwn(context, "memoryContext")) return false;
+        Object.hasOwn(context, "memoryContext") || Object.hasOwn(context, "timeContext")) return false;
     } else if (mode === "classification_and_reply") {
-      if (context.contractVersion !== (memoryEvidenceSupplied ? EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION : EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION) ||
+      if (context.contractVersion !== (memoryEvidenceSupplied ? EXPLORER_MEMORY_TIME_CONTEXT_CONTRACT_VERSION : EXPLORER_COMPASS_TIME_CONTEXT_CONTRACT_VERSION) ||
         !Object.hasOwn(context, "compassContext") || context.compassContext === null ||
         typeof context.compassContext !== "object" || Array.isArray(context.compassContext)) return false;
       if (Object.hasOwn(context, "memoryContext") !== memoryEvidenceSupplied) return false;
       if (memoryEvidenceSupplied && (context.memoryContext === null || typeof context.memoryContext !== "object" ||
         Array.isArray(context.memoryContext) ||
         (context.memoryContext as Record<string, unknown>).version !== EXPLORER_MEMORY_CONTEXT_VERSION)) return false;
+      if (!Object.hasOwn(context, "timeContext") || context.timeContext === null || typeof context.timeContext !== "object" ||
+        Array.isArray(context.timeContext) ||
+        (context.timeContext as Record<string, unknown>).version !== EXPLORER_TIME_CONTEXT_VERSION) return false;
     } else return false;
     for (const key of ["globalPolicy", "roleBehavior", "crisisBehavior"] as const) {
       const part = (envelope as Record<string, unknown>)[key];
@@ -1438,6 +1443,26 @@ export async function commandExplorerPrivateConversation(input: Readonly<{ comma
           : await transient("preparation_unavailable");
       }
       if (prepared.outcome === "paused") return await pausedAfterCheck(prepared.policy_state);
+      // Message times (item 2, 2026-12-15): the context carries the server's time of the Send, so two overlapping
+      // copies of one Send (a Retry that arrives before the first copy is prepared) can build contexts that differ
+      // by a second. Prepare then refuses the later copy as a conflict although the first copy was saved. The read
+      // with the operation settles it: only when it reports this same command as saved, and the state it returns
+      // is readable and belongs to this Send's own conversation (the guard the builder's read uses), is the saved
+      // outcome returned, as for an exact replay. Any other answer, another conversation, or a read that fails is a
+      // failed preparation as before. On this path nothing is saved to the conversation and nothing is sent to the
+      // provider: no second provider call, no saved message and no settlement. The paths it joins may still record
+      // their operational marker when the safety facts are critical.
+      if (prepared.outcome === "operation_conflict") {
+        let replay: ExplorerPrivateReadRow | null = null;
+        try {
+          const row = await dependencies.repository.read(actor, { operationId: command.operationId, fingerprint });
+          const replayState = row.outcome === "exact_replay" ? stateResult(row, true) : null;
+          if (replayState !== null && replayState.ok && replayState.state.conversationId === ids.conversationId) replay = row;
+        } catch { replay = null; }
+        return replay !== null
+          ? await replayedSend(replay, capacity(), actor, command, dependencies, input.signal)
+          : await transient("preparation_unavailable");
+      }
       if (prepared.outcome !== "ok" || prepared.dispatch_permitted !== true) return await transient("preparation_unavailable");
       const currentPolicy = parseExplorerPrivatePolicy(prepared.policy_state);
       const preparedState = stateResult(prepared, true);

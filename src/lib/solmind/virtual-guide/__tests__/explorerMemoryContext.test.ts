@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   createPrivateExplorerConversationContextBuilder, EXPLORER_CONTEXT_SOURCE_ID_LIMIT,
   EXPLORER_CONVERSATION_CONTEXT_SELECTION_VERSION, EXPLORER_PRIVATE_CONVERSATION_CONTEXT_SELECTION_VERSION,
@@ -10,7 +10,7 @@ import type { ExplorerConversationDependencies, ExplorerConversationRpcRow } fro
 import { EXPLORER_CONVERSATION_VERSION, type ExplorerConversationState } from "../../explorerConversationContract";
 import { EXPLORER_CONTEXT_EXCLUSION_MATCHER_VERSION, inspectExplorerContextExclusions } from "../explorerContextExclusionGuard";
 import {
-  assembleExplorerSafeContext, EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION, EXPLORER_MEMORY_CONTEXT_VERSION,
+  assembleExplorerSafeContext, EXPLORER_MEMORY_TIME_CONTEXT_CONTRACT_VERSION, EXPLORER_MEMORY_CONTEXT_VERSION,
   EXPLORER_MEMORY_EVIDENCE_FAILURE, parseExplorerMemoryEvidence,
 } from "../../context/explorerSafeContext";
 import { fitExplorerMemoryLabels } from "../explorerMemoryTokenCount";
@@ -23,6 +23,10 @@ vi.mock("../../context/explorerSafeContext", async importOriginal => {
   return { ...actual, assembleExplorerSafeContext: vi.fn(actual.assembleExplorerSafeContext) };
 });
 
+// Message times (item 2, 2026-12-14): the builder reads the clock for the time section of an ordinary reply's
+// context. A fixed clock (the Date object only; no timer is faked) keeps two builds of one context byte-identical.
+beforeAll(() => { vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-10-24T05:10:00.000Z") }); });
+afterAll(() => { vi.useRealTimers(); });
 // Memory step 2 (2026-11-17): the memory section of the context, built by the real builder and assembler.
 const uuid = (number: number) => `00000000-0000-4000-8000-${number.toString(16).padStart(12, "0")}`;
 const ids = Object.freeze({ conversationId: uuid(1), messageId: uuid(2), snapshotId: uuid(3), invocationId: uuid(4), replyId: uuid(5), logicalOperationId: uuid(18) });
@@ -51,23 +55,24 @@ function state(count = 4): ExplorerConversationState {
     compassItems: [], priorityId: null, attentionId: null, waypoints: [] };
 }
 type Stop = { ref: string; id: string; kind: string; scope: string | null; topicId: string | null; label: string | null;
-  candidates: { id: string; sourceMessageIds: string[] }[] | null };
+  candidates: { id: string; sourceMessageIds: string[] }[] | null; setDownLocalDate: string | null };
 function evidence(stops?: Stop[]) {
   return {
     notes: [{ id: NOTE, version: 2, whoseWords: "explorer_words", highlight: true, state: "current", notImportant: false, sourceMessageIds: [uuid(102), uuid(100)] },
       { id: OTHER_NOTE, version: 1, whoseWords: "virtual_guide_reading", highlight: false, state: "retired", notImportant: true, sourceMessageIds: [uuid(102)] }],
-    stops: stops ?? [{ ref: "s1", id: stopId(1), kind: "not_now", scope: null, topicId: TOPIC, label: null, candidates: null },
-      { ref: "s2", id: stopId(2), kind: "non_use", scope: "material", topicId: null, label: "the hospital stay", candidates: null },
+    stops: stops ?? [{ ref: "s1", id: stopId(1), kind: "not_now", scope: null, topicId: TOPIC, label: null, candidates: null, setDownLocalDate: null },
+      { ref: "s2", id: stopId(2), kind: "non_use", scope: "material", topicId: null, label: "the hospital stay", candidates: null, setDownLocalDate: null },
       { ref: "s5", id: stopId(5), kind: "non_use_pending", scope: null, topicId: null, label: "something about her sister",
-        candidates: [{ id: CANDIDATE_A, sourceMessageIds: [uuid(102), uuid(100)] }, { id: CANDIDATE_B, sourceMessageIds: [uuid(102)] }] },
-      { ref: "s7", id: stopId(7), kind: "stop_questions", scope: null, topicId: null, label: null, candidates: null }],
+        candidates: [{ id: CANDIDATE_A, sourceMessageIds: [uuid(102), uuid(100)] }, { id: CANDIDATE_B, sourceMessageIds: [uuid(102)] }],
+        setDownLocalDate: null },
+      { ref: "s7", id: stopId(7), kind: "stop_questions", scope: null, topicId: null, label: null, candidates: null, setDownLocalDate: null }],
     question: { id: QUESTION, kind: "clarify_non_use", stopRef: "s5", noteId: null } as { id: string; kind: string; stopRef: string | null; noteId: string | null } | null,
     // Round 8: always present; an empty list when there is no outstanding request.
     outstanding: [] as unknown[],
   };
 }
 const manyStops = (count: number, label: (index: number) => string = () => LABEL_80): Stop[] => Array.from({ length: count }, (_unused, index) =>
-  ({ ref: "s" + (index + 1), id: stopId(index + 1), kind: "non_use", scope: "material", topicId: null, label: label(index), candidates: null }));
+  ({ ref: "s" + (index + 1), id: stopId(index + 1), kind: "non_use", scope: "material", topicId: null, label: label(index), candidates: null, setDownLocalDate: null }));
 function authority(memoryEvidence?: unknown) {
   return { accountId: actor.accountId, explorerId: uuid(9), relationshipId: uuid(10), guideId: uuid(11), practiceId: uuid(12),
     organizationId: uuid(13), applicationSessionId: actor.applicationSessionId, applicationSessionExpiresAt: "2100-01-01T00:00:00.000Z",
@@ -104,12 +109,13 @@ const UNAVAILABLE = "explorer_conversation_context_unavailable";
 describe("memory step 2: the memory section of the context", () => {
   it("is present in reply mode when the read supplies memory evidence, directly after the Compass section", async () => {
     const { context, serialized, sources } = await built({ memoryEvidence: evidence() });
-    expect(EXPLORER_PRIVATE_MEMORY_CONVERSATION_CONTEXT_SELECTION_VERSION).toBe("wi007-v0.1+onboarding-fields-v2+compass-v9+memory-v1");
-    expect(EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION).toBe(EXPLORER_PRIVATE_MEMORY_CONVERSATION_CONTEXT_SELECTION_VERSION);
-    expect(context.contractVersion).toBe(EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION);
+    // Message times (item 2, 2026-12-14): the revision ends in "+time-v1" and the time section follows the memory section.
+    expect(EXPLORER_PRIVATE_MEMORY_CONVERSATION_CONTEXT_SELECTION_VERSION).toBe("wi007-v0.1+onboarding-fields-v2+compass-v9+memory-v1+time-v1");
+    expect(EXPLORER_MEMORY_TIME_CONTEXT_CONTRACT_VERSION).toBe(EXPLORER_PRIVATE_MEMORY_CONVERSATION_CONTEXT_SELECTION_VERSION);
+    expect(context.contractVersion).toBe(EXPLORER_MEMORY_TIME_CONTEXT_CONTRACT_VERSION);
     expect(Object.keys(context)).toEqual(["contractVersion", "aiRole", "actorRoleContext", "globalPolicy", "roleBehavior", "crisisBehavior",
-      "methodologyContext", "sessionContext", "approvedContinuity", "compassContext", "memoryContext", "currentSessionMessages",
-      "immediateExplorerMessage", "outputRequirements"]);
+      "methodologyContext", "sessionContext", "approvedContinuity", "compassContext", "memoryContext", "timeContext",
+      "currentSessionMessages", "immediateExplorerMessage", "outputRequirements"]);
     expect(context.memoryContext).toEqual({ version: "explorer-memory-context.v1",
       notes: [
         // No note text; references of its sources inside the window, ascending, in the Compass section's numbering.
@@ -128,7 +134,10 @@ describe("memory step 2: the memory section of the context", () => {
     expect(EXPLORER_MEMORY_CONTEXT_VERSION).toBe("explorer-memory-context.v1");
     expect(serialized).toContain(',"memoryContext":{"version":"explorer-memory-context.v1",');
     expect(serialized.indexOf('"compassContext"')).toBeLessThan(serialized.indexOf('"memoryContext"'));
-    expect(serialized.indexOf('"memoryContext"')).toBeLessThan(serialized.indexOf('"currentSessionMessages"'));
+    expect(serialized.indexOf('"memoryContext"')).toBeLessThan(serialized.indexOf('"timeContext"'));
+    expect(serialized.indexOf('"timeContext"')).toBeLessThan(serialized.indexOf('"currentSessionMessages"'));
+    // The memory section keeps its exact version-1 shape: no date and no time in it.
+    expect(JSON.stringify(context.memoryContext)).not.toContain("setDownLocalDate");
     // The stop ids are sources but are not in the section; the references are.
     expect(serialized).not.toContain(stopId(2));
     // Note ids, stop ids and the question id join the listed sources.
@@ -170,7 +179,7 @@ describe("memory step 2: the memory section of the context", () => {
 
   it("an enrolled conversation with no notes and no stops yet still carries the (empty) section", async () => {
     const { context } = await built({ memoryEvidence: { notes: [], stops: [], question: null, outstanding: [] } });
-    expect(context.contractVersion).toBe(EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION);
+    expect(context.contractVersion).toBe(EXPLORER_MEMORY_TIME_CONTEXT_CONTRACT_VERSION);
     expect(context.memoryContext).toEqual({ version: "explorer-memory-context.v1", notes: [], stops: [], outstanding: [], question: null });
   });
 
@@ -226,7 +235,7 @@ describe("memory step 2: the memory section of the context", () => {
     const memory = { notes: [{ id: NOTE, version: 1, whoseWords: "explorer_words", highlight: false, state: "current", notImportant: false,
       // The note rests on message 56, inside the window; the stop was recorded at message 2, far outside it.
       sourceMessageIds: [uuid(156)] }],
-      stops: [{ ref: "s1", id: stopId(1), kind: "stop_questions", scope: null, topicId: null, label: null, candidates: null }], question: null, outstanding: [] };
+      stops: [{ ref: "s1", id: stopId(1), kind: "stop_questions", scope: null, topicId: null, label: null, candidates: null, setDownLocalDate: null }], question: null, outstanding: [] };
     const { context, serialized, sources } = await built({ memoryEvidence: memory, history });
     expect(context.memoryContext!.stops).toEqual([{ ref: "s1", kind: "stop_questions", scope: null, topicId: null, label: null, candidates: null }]);
     expect(sources).toContain(stopId(1));
@@ -278,7 +287,7 @@ describe("memory step 2: the memory section of the context", () => {
     // 256 stops without labels and many notes, each resting on one of 100 messages.
     const history = state(100);
     const stops: Stop[] = Array.from({ length: 256 }, (_unused, index) =>
-      ({ ref: "s" + (index + 1), id: stopId(index + 1), kind: "not_now", scope: null, topicId: TOPIC, label: null, candidates: null }));
+      ({ ref: "s" + (index + 1), id: stopId(index + 1), kind: "not_now", scope: null, topicId: TOPIC, label: null, candidates: null, setDownLocalDate: null }));
     const notes = (count: number) => Array.from({ length: count }, (_unused, index) => ({ id: uuid(20_000 + index), version: 1,
       whoseWords: "explorer_words", highlight: false, state: "current", notImportant: false, sourceMessageIds: [uuid(100 + index % 100)] }));
     // 2 + 100 messages + the new message + 256 stops + 241 notes = 600.
@@ -306,6 +315,45 @@ describe("memory step 2: the memory section of the context", () => {
     expect(parseExplorerMemoryEvidence(null)).toBeNull();
     expect(parseExplorerMemoryEvidence(evidence())).toEqual(evidence());
   });
+
+  it("message times: a stop's set-down date is a real date or null on a not-now stop, and null on every other kind", async () => {
+    // stops: [0] "not now" on a topic, [1] "don't use that", [2] pending clarification, [3] the question stop.
+    const dated = evidence(); dated.stops[0].setDownLocalDate = "2026-12-01";
+    expect(parseExplorerMemoryEvidence(dated)).toEqual(dated);
+    expect(Object.isFrozen(parseExplorerMemoryEvidence(dated)!.stops[0])).toBe(true);
+    const leap = evidence(); leap.stops[0].setDownLocalDate = "2028-02-29";
+    expect(parseExplorerMemoryEvidence(leap)!.stops[0].setDownLocalDate).toBe("2028-02-29");
+    await expect(built({ memoryEvidence: dated })).resolves.toBeDefined();
+    const refused: ((stops: Record<string, unknown>[]) => void)[] = [
+      stops => { delete stops[0].setDownLocalDate; },
+      stops => { stops[0].setDownLocalDate = undefined; },
+      stops => { stops[0].setDownLocalDate = ""; },
+      stops => { stops[0].setDownLocalDate = "2026-12-1"; },
+      stops => { stops[0].setDownLocalDate = "2026-12-01T00:00:00Z"; },
+      stops => { stops[0].setDownLocalDate = " 2026-12-01"; },
+      stops => { stops[0].setDownLocalDate = "2026-13-01"; },
+      stops => { stops[0].setDownLocalDate = "2026-02-30"; },
+      stops => { stops[0].setDownLocalDate = "2027-02-29"; },
+      stops => { stops[0].setDownLocalDate = "2026-00-10"; },
+      stops => { stops[0].setDownLocalDate = "12/01/2026"; },
+      stops => { stops[0].setDownLocalDate = 20261201; },
+      stops => { stops[0].setDownLocalDate = true; },
+      stops => { stops[0].setDownLocalDate = { date: "2026-12-01" }; },
+      // Only a "not now" stop may carry a date.
+      stops => { stops[1].setDownLocalDate = "2026-12-01"; },
+      stops => { stops[2].setDownLocalDate = "2026-12-01"; },
+      stops => { stops[3].setDownLocalDate = "2026-12-01"; },
+      stops => { delete stops[1].setDownLocalDate; },
+      // No other date or time key on a stop.
+      stops => { stops[0].setDownAt = "2026-12-01T10:00:00Z"; },
+      stops => { stops[0].utcOffsetMinutes = -360; },
+    ];
+    for (const change of refused) {
+      const value = evidence(); change(value.stops as unknown as Record<string, unknown>[]);
+      expect(() => parseExplorerMemoryEvidence(value)).toThrow(EXPLORER_MEMORY_EVIDENCE_FAILURE);
+      await expect(built({ memoryEvidence: value })).rejects.toThrow(UNAVAILABLE);
+    }
+  });
 });
 
 describe("memory step 2: the assembler's strict check of the memory section", () => {
@@ -320,11 +368,21 @@ describe("memory step 2: the assembler's strict check of the memory section", ()
     const result = assembleExplorerSafeContext(input);
     expect(result.context.memoryContext?.stops).toHaveLength(4);
     expect(Object.isFrozen(result.context.memoryContext?.stops[0])).toBe(true);
-    expect(result.serialized).toContain(`"memoryContext":${JSON.stringify(result.context.memoryContext)},"currentSessionMessages":`);
+    expect(result.serialized).toContain(`"memoryContext":${JSON.stringify(result.context.memoryContext)},"timeContext":${
+      JSON.stringify(result.context.timeContext)},"currentSessionMessages":`);
   });
   it("ties the section to its own contract version, both ways, and to the Compass section", async () => {
-    const compassOnly = await envelope(); compassOnly.contractVersion = "wi007-v0.1+onboarding-fields-v2+compass-v9";
+    const compassOnly = await envelope(); compassOnly.contractVersion = "wi007-v0.1+onboarding-fields-v2+compass-v9+time-v1";
     expect(() => assembleExplorerSafeContext(compassOnly)).toThrow();
+    // Message times (item 2): the two revisions from before the time section are refused, with or without it.
+    for (const old of ["wi007-v0.1+onboarding-fields-v2+compass-v9", "wi007-v0.1+onboarding-fields-v2+compass-v9+memory-v1"]) {
+      const older = await envelope(); older.contractVersion = old;
+      expect(() => assembleExplorerSafeContext(older)).toThrow();
+      delete (older as Record<string, unknown>).timeContext;
+      expect(() => assembleExplorerSafeContext(older)).toThrow();
+    }
+    const noTime = await envelope(); delete (noTime as Record<string, unknown>).timeContext;
+    expect(() => assembleExplorerSafeContext(noTime)).toThrow();
     const missing = await envelope(); delete (missing as Record<string, unknown>).memoryContext;
     expect(() => assembleExplorerSafeContext(missing)).toThrow();
     const noCompass = await envelope(); delete noCompass.compassContext;
@@ -417,7 +475,9 @@ describe("memory step 2: the exclusion guard and the new root key", () => {
   it("refuses the memory root key under another revision, without the Compass section, and any unknown root key", async () => {
     const { serialized, sources } = await built({ memoryEvidence: evidence() });
     const rewrite = (change: (context: Record<string, unknown>) => void) => { const context = JSON.parse(serialized) as Record<string, unknown>; change(context); return JSON.stringify(context); };
-    expect(() => inspect(rewrite(context => { context.contractVersion = "wi007-v0.1+onboarding-fields-v2+compass-v9"; }), sources)).toThrow();
+    expect(() => inspect(rewrite(context => { context.contractVersion = "wi007-v0.1+onboarding-fields-v2+compass-v9+time-v1"; }), sources)).toThrow();
+    expect(() => inspect(rewrite(context => { context.contractVersion = "wi007-v0.1+onboarding-fields-v2+compass-v9+memory-v1"; }), sources)).toThrow();
+    expect(() => inspect(rewrite(context => { delete context.timeContext; }), sources)).toThrow();
     expect(() => inspect(rewrite(context => { delete context.compassContext; }), sources)).toThrow();
     expect(() => inspect(rewrite(context => { context.memoryNotes = {}; }), sources)).toThrow();
     // The memory revision without its section is refused by the assembler; the guard at least requires the pair.

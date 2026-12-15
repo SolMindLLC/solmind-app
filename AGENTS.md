@@ -8,6 +8,101 @@ This version has breaking changes - APIs, conventions, and file structure may al
 
 # SolMind App Agent Instructions
 
+## 2026-12-14 - Message times in the SolMind Virtual Guide's context, and Paul's item 2 words
+
+Item 2 of the fixes from Paul's test of 2026-12-02, from his four answers of 2026-12-14 19:43:08 CST. It adds the time
+data and the words that use it. Paul approved the exact words on 2026-12-14 at 23:13:09 CST ("I approve Item 2 words
+as recommended."; .validation/spr003-prep-20261206/open_20261214/ITEM2_WORDS_FOR_PAUL.md, decisions 1 to 5). One
+migration, supabase/migrations/20261215000000_explorer_message_times.sql. Rules to preserve:
+
+- The words. Both instruction texts carry the behaviour sentences word for word: the role text in
+  explorerPrivateConfigurationCandidate.ts and the ordinary request instructions in
+  openAiLunaExplorerSafetyTransport.ts. Replaced in place: the "That's right" sentence for a confirmed Waypoint
+  (acknowledge in your own words, without opening with or repeating their "That's right"); the standing set-down
+  rule (as they set a topic down, a related angle may be one choice among several); and the already-offered rule (if
+  either is unknown, offer something new instead). New: the sentence after the set-down rule (one easy question
+  about what comes next, with up to three choices, never a related angle alone); and, after the already-offered
+  rule, the returning-greeting sentence (back after at least thirty minutes and greeting without a topic) followed
+  by "For a returning greeting without a topic after a loss or a conflict, keep all choices neutral." All of these
+  stand inside the block limited to ordinary replies below classification level 2 in unrestricted conversations.
+  Memory's "not now" sentence gains its one exception, a related angle offered as one of several choices as they
+  set the topic down; it stands in the role text among the memory sentences and, word for word, once in the
+  ordinary request instructions (EXPLORER_MEMORY_NOT_NOW_INSTRUCTION, after M4 and before the time sentence), the
+  only memory behaviour sentence that is in both. In the ordinary request instructions only: the matching "That's right"
+  sentence for a Waypoint that was changed or taken up again (N11) takes the same change, and one sentence
+  (EXPLORER_TIME_INSTRUCTIONS.T1, after the memory sentences) says what `timeContext` holds, that the model never
+  works out the thirty minutes or the earlier day itself, never states the Explorer's local time or time zone, and
+  that `earlierDay` by itself permits nothing. The shared list of context sections names `timeContext`, so the
+  classification-only instructions change by that one word and nothing else. The once-only later-day question is
+  NOT part of this change; it comes with item 3.
+- The figures. The role text may be 27,000 characters (25,000 before), in the application
+  (EXPLORER_SAFE_CONTEXT_LIMITS.roleBehaviorTextCharacters) and in the database
+  (ai.solmind_inspect_explorer_context_v3); keep the two equal. Role text 24,581 characters (23,516 before; these
+  words add 1,065), SHA-256 F0C7D74EACABF3CE05893AB99F8C163D1C31BF27F02FE5C54FA73245005F4754; 2,419
+  characters remain, of which 830 are kept for the six memory sentences that wait for memory step 3 and 1,589 for
+  later rules. Ordinary request instructions 29,429 characters, SHA-256
+  517D2A7273354171DC9D1B8095330D4EE1EE88C822FEC7619B7C818A4CFF732B; classification-only instructions 6,343
+  characters, SHA-256 D5E6D1DB6C3A7685B9B09F33A51716AAC2B3A0EFE83C2FC5E54D819AF9132E7F. Version labels (prompt, instruction,
+  role and role behaviour): synthetic-draft-20261214-dec2 in place of synthetic-draft-20261214-mem2; the global
+  policy and crisis texts and labels are unchanged.
+- The word tests. explorerDecember2Instructions.test.ts checks each sentence once, between its neighbours, in the
+  texts it belongs to, and the room under 27,000; explorerPrivateConfiguration.test.ts,
+  openAiLunaExplorerSafetyTransport.test.ts, explorerMemoryInstructions.test.ts (with its fixture) and
+  explorerWaypointOfferInstructions.test.ts pin the lengths, hashes, labels and places. Change these words only with
+  Paul's approval of the new words.
+- Every ordinary reply's context (mode classification_and_reply) carries one more section, `timeContext`, written
+  after `memoryContext` and `compassContext` and before `currentSessionMessages`. A classification-only context never
+  carries it and keeps its version `wi007-v0.1+onboarding-fields-v2`. The section's version is
+  `explorer-time-context.v1`. It holds: `messages`, one `{order, sentAt}` for each supplied message (the same order
+  numbers as `currentSessionMessages`); `immediate.sentAt`, the application server's time at the Send;
+  `backAfterThirtyMinutes`; and `setDown`, one `{stopRef, earlierDay}` for each open "not now" stop of the memory
+  section, in its order. Every time is universal time cut (not rounded) to the second, `YYYY-MM-DDTHH:MM:SSZ`.
+- The server works out both judgements; the model is given answers, never arithmetic to do.
+  `backAfterThirtyMinutes` is true when the immediate time is at least 1,800 seconds after the last supplied message,
+  both cut to the second, and false when there is no earlier message. `earlierDay` is true when the stop's set-down
+  date is before the Explorer's local date at the Send, false when it is the same day or later, and null (unknown)
+  when the Send reported no offset or the set-down date is unknown. No time zone, offset or local time is in the
+  section.
+- Contract versions: an ordinary context is `wi007-v0.1+onboarding-fields-v2+compass-v9+time-v1`, with memory
+  `wi007-v0.1+onboarding-fields-v2+compass-v9+memory-v1+time-v1`. The two older ordinary versions are refused
+  everywhere (explorerSafeContext.ts, the inspector, methodology.serialized_methodology_valid).
+- The set-down date stays on the server. ai.solmind_memory_evidence_v1 gives each stop `setDownLocalDate`
+  (`YYYY-MM-DD` or null; always null for a stop that is not "not now"); ai.solmind_memory_context_v1 removes the key,
+  so the memory section is still exactly version 1, and the inspector, which rebuilds that section, refuses a
+  context that carries the key.
+  The date is worked out in the database by ai.solmind_time_set_down_local_date_v1: the saved time of the Explorer's
+  message that set the topic down, moved by the offset saved with that message's Send
+  (ai.explorer_conversation_operation.explorer_utc_offset_minutes, minutes east). Every open "not now" stop on one
+  Compass topic takes the date of the topic's newest open one (by message time, then stop number); a lifted stop no
+  longer counts; a stop that has only a label stands alone. A missing message or offset gives null. A partial index,
+  explorer_memory_conversation_record_not_now_topic_idx, serves the same-topic look-up; without it the read used up
+  the saving step's 3-second budget in tests.
+- The database rebuilds the section and refuses a difference. ai.solmind_inspect_explorer_context_v3 and its wrapper
+  ai.solmind_record_explorer_context_exclusion_v3 have 9 arguments; the ninth is the offset reported with the Send,
+  passed by public.solmind_prepare_explorer_conversation_turn_v3 (still 40 arguments). For an ordinary context the
+  inspector requires the section, requires the immediate time to lie between 600 seconds before and 120 seconds
+  after the database clock, and compares the section as a JSON value with ai.solmind_time_context_v1 (saved message
+  times read from ai.ai_interaction_message.created_at). Any difference makes the context unavailable. A
+  classification-only context that carries the section is refused. Do not add a function whose name starts with
+  ai.solmind_memory_ for time work: tests count those functions.
+- The TypeScript builder is in explorerConversationContext.ts (it parses each saved time as a time and cuts it, and
+  takes the clock through an optional `now` for tests). The two builders are held together by a joint fixture:
+  src/lib/solmind/virtual-guide/__tests__/fixtures/timeJoint.input.json and timeJoint.golden.json. The golden section
+  is written by the real TypeScript builder (explorerTimeContext.test.ts with SOLMIND_TIME_JOINT_WRITE=1), and
+  supabase/tests/explorer_message_times_test.sql carries both texts and requires ai.solmind_time_context_v1 to give
+  the same JSON value. Change the section in both builders and regenerate the golden in the same change.
+- Release, two conditions, both required. First: apply the migration and change the application together, with
+  the application stopped. Neither order works alone (each side refuses the other's memory evidence and contract
+  versions), so the database part is never released first, and neither is the application part. Second: the time
+  data and Paul's approved words go out in that same release, never one without the other: the behaviour sentences,
+  the time sentence (EXPLORER_TIME_INSTRUCTIONS.T1) and `timeContext` in the list of context sections. The
+  SolMind Virtual Guide must not receive the time section without the sentence that says what it is and what it
+  does not permit. A Send that was already prepared is replayed without a new inspection.
+- Tests: explorerTimeContext.test.ts and the updated unit tests of the context, guard, composition and repository;
+  supabase/tests/explorer_message_times_test.sql; the classification probe in
+  supabase/tests/explorer_source_exclusion_test.sql; the body pins in
+  supabase/tests/explorer_memory_refused_reason_test.sql. Database test fixtures add the section with `pg_temp.tim`.
+
 ## 2026-11-19 - Paul's card 3 answers in the Virtual Guide's instructions
 
 Paul approved the exact words on 2026-11-19 at about 22:37 CST in his quick meeting ("Approve as written"; PRJ01-SPR002

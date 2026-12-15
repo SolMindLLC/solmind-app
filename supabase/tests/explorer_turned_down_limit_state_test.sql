@@ -246,8 +246,26 @@ begin
     union all select (s->>'id')::uuid from jsonb_array_elements(v->'stops') s
     union all select (v->'question'->>'id')::uuid where jsonb_typeof(v->'question')='object') y);
 end $$;
+-- Message times (item 2, 2026-12-14): an ordinary reply's context also carries the time section and the
+-- contract version that goes with it. The section is rebuilt here from the saved rows, as the inspector
+-- rebuilds it. The time of the immediate message is this transaction's start, cut to the second, and in a
+-- test that runs longer than eight minutes the clock less eight minutes (the inspector accepts 120 seconds
+-- ahead of and 600 seconds behind its own clock). tz_offset is the offset given to the prepare step.
+create function pg_temp.tim(ctx jsonb,tz_offset integer default null) returns jsonb language plpgsql stable as $$
+declare v jsonb;
+begin
+  if not ctx ? 'compassContext' then return ctx; end if;
+  select ai.solmind_memory_evidence_v1(st.actor_user_account_id,st.conversation_id) into v
+    from ai.explorer_conversation_state st
+    where st.conversation_id=(ctx->'sessionContext'->>'sessionId')::uuid;
+  return ctx||jsonb_build_object('contractVersion',case when ctx->>'contractVersion' like '%+time-v1'
+      then ctx->>'contractVersion' else (ctx->>'contractVersion')||'+time-v1' end,
+    'timeContext',ai.solmind_time_context_v1(v,ctx->'currentSessionMessages',
+      to_char(greatest(now(),clock_timestamp()-interval '480 seconds') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+      tz_offset));
+end $$;
 create function pg_temp.context_value(msg uuid,body text,classification_only boolean default false) returns jsonb language sql stable as $$
-  select pg_temp.mem(pg_temp.context_value_plain(msg,body,classification_only))
+  select pg_temp.tim(pg_temp.mem(pg_temp.context_value_plain(msg,body,classification_only)))
 $$;
 create temp table lifecycle_intent (
   slot integer primary key,revision integer,body text,serialization text,source_ids uuid[],authority text,

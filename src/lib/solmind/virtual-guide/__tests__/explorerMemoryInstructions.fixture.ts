@@ -20,7 +20,9 @@ export const APPROVED_MEMORY_SENTENCES: Readonly<Record<string, string>> = Objec
   "15": "Stop a whole topic only on a clear request, and treat \"don't bring that up again\" as a non-use request.",
   "16": "If the Explorer raises it again, discuss it there and gently ask whether to remember it again; keep the non-use note unless they explicitly agree.",
   "17": "Explain that stopping use does not erase the conversation or recall material already sent to the AI, and that different wording may slip through.",
-  "18": "On \"not now\", leave the topic alone for the rest of this conversation unless the Explorer raises it; thirty minutes away does not lift this pause.",
+  // Sentence 18 as Paul approved it again on 2026-12-14 at 23:13:09 CST (ITEM2_WORDS_FOR_PAUL.md, decision 4: the
+  // one exception for a related angle offered as they set the topic down); 82 characters longer than the sheet's.
+  "18": "On \"not now\", leave the topic alone for the rest of this conversation unless the Explorer raises it, apart from a related angle offered as one of several choices as they set it down; thirty minutes away does not lift this pause.",
   "19": "Only when a later conversation supplies the set-aside topic and shows no later offer yet may you offer once, in total, to return to it; after a no, wait for the Explorer.",
   "20": "Use earlier memory only when the application supplies it as eligible; do not claim to search or recall material you have not received.",
   "21": "A return means a new conversation or at least thirty minutes away; offer at most one gentle, unsolicited memory reminder per return, respecting set-asides and stops.",
@@ -51,4 +53,4 @@ export const DRAFT_ROLE_WORDING = Object.freeze({
   memoryPart: "In an ordinary reply in an unrestricted conversation you may report notes and changes in the optional memory part, in the format the instructions sent with this request give. When an ordinary reply can use memory, report a clear or unclear \"don't use that\", \"not now\", \"stop asking\", or an answer confirming an unclear request at any level. Report other memory items only below level 2. Report each memory question you ask and each clear answer to the question in memoryContext.question; never claim a note or change was saved; the application may drop it.",
   sentence27Options: "In this version the options are, by talking with you: setting a topic aside for this conversation (\"not now\"), having particular material left unused (\"don't use that\") and having you stop such questions in this conversation; you cannot delete records or withdraw sharing.",
 });
-export const ROLE_TEXT_BEFORE_MEMORY_SENTENCES_CHARACTERS = 18204;
+export const ROLE_TEXT_BEFORE_MEMORY_SENTENCES_CHARACTERS = 19187;

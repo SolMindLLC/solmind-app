@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { types } from "node:util";
-import { EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION, EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION,
+import { EXPLORER_COMPASS_TIME_CONTEXT_CONTRACT_VERSION, EXPLORER_MEMORY_TIME_CONTEXT_CONTRACT_VERSION,
   EXPLORER_SAFE_CONTEXT_LIMITS } from "../context/explorerSafeContext";
 
 export const EXPLORER_CONTEXT_EXCLUSION_MATCHER_VERSION =
@@ -126,10 +126,16 @@ function contextStrings(serialized: unknown, expected: ExplorerExclusionBinding)
   // under its own contract version; its strings (the recognition labels) are inspected like any other.
   const hasMemory = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) &&
     Object.prototype.hasOwnProperty.call(parsed, "memoryContext");
-  const root = record(parsed, [...ROOT_KEYS, ...(hasCompass ? ["compassContext"] : []), ...(hasMemory ? ["memoryContext"] : [])]);
+  // Message times (item 2, 2026-12-14): the time section is a further root key, present exactly when the Compass
+  // section is, under the two contract versions that end in "+time-v1"; its strings are inspected like any other.
+  const hasTime = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) &&
+    Object.prototype.hasOwnProperty.call(parsed, "timeContext");
+  const root = record(parsed, [...ROOT_KEYS, ...(hasCompass ? ["compassContext"] : []), ...(hasMemory ? ["memoryContext"] : []),
+    ...(hasTime ? ["timeContext"] : [])]);
   if (typeof root.contractVersion !== "string" || root.contractVersion.length === 0 ||
-      (hasMemory && (!hasCompass || root.contractVersion !== EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION)) ||
-      (hasCompass && !hasMemory && root.contractVersion !== EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION) ||
+      hasTime !== hasCompass ||
+      (hasMemory && (!hasCompass || root.contractVersion !== EXPLORER_MEMORY_TIME_CONTEXT_CONTRACT_VERSION)) ||
+      (hasCompass && !hasMemory && root.contractVersion !== EXPLORER_COMPASS_TIME_CONTEXT_CONTRACT_VERSION) ||
       root.aiRole !== "solmind_virtual_guide" || root.actorRoleContext !== "explorer") unavailable();
   // S03A remains the full layer/schema authority. This guard checks only its
   // compact envelope, roles and exact binding; it does not authorize assembly.

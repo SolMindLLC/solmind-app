@@ -282,8 +282,26 @@ begin
     union all select (s->>'id')::uuid from jsonb_array_elements(v->'stops') s
     union all select (v->'question'->>'id')::uuid where jsonb_typeof(v->'question')='object') y);
 end $$;
+-- Message times (item 2, 2026-12-14): an ordinary reply's context also carries the time section and the
+-- contract version that goes with it. The section is rebuilt here from the saved rows, as the inspector
+-- rebuilds it. The time of the immediate message is this transaction's start, cut to the second, and in a
+-- test that runs longer than eight minutes the clock less eight minutes (the inspector accepts 120 seconds
+-- ahead of and 600 seconds behind its own clock). tz_offset is the offset given to the prepare step.
+create function pg_temp.tim(ctx jsonb,tz_offset integer default null) returns jsonb language plpgsql stable as $$
+declare v jsonb;
+begin
+  if not ctx ? 'compassContext' then return ctx; end if;
+  select ai.solmind_memory_evidence_v1(st.actor_user_account_id,st.conversation_id) into v
+    from ai.explorer_conversation_state st
+    where st.conversation_id=(ctx->'sessionContext'->>'sessionId')::uuid;
+  return ctx||jsonb_build_object('contractVersion',case when ctx->>'contractVersion' like '%+time-v1'
+      then ctx->>'contractVersion' else (ctx->>'contractVersion')||'+time-v1' end,
+    'timeContext',ai.solmind_time_context_v1(v,ctx->'currentSessionMessages',
+      to_char(greatest(now(),clock_timestamp()-interval '480 seconds') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+      tz_offset));
+end $$;
 create function pg_temp.context_value(msg uuid,body text,classification_only boolean default false) returns jsonb language sql stable as $$
-  select pg_temp.mem(pg_temp.context_value_plain(msg,body,classification_only))
+  select pg_temp.tim(pg_temp.mem(pg_temp.context_value_plain(msg,body,classification_only)))
 $$;
 create temp table lifecycle_intent (
   slot integer primary key,revision integer,body text,serialization text,source_ids uuid[],authority text,
@@ -561,18 +579,18 @@ select ok(not exists(select 1 from ai.explorer_conversation_compass_item where i
 -- Role-only boundary uses the real inspector, with a new unsaved immediate identity.
 select is((select outcome from ai.solmind_inspect_explorer_context_v3(pg_temp.gid(1),pg_temp.gid(50),
   pg_temp.gid(24),pg_temp.gid(25),pg_temp.gid(6005),pg_temp.compact(jsonb_set(
-    pg_temp.context_value(pg_temp.gid(99001),'Time to read'),'{roleBehavior,text}',to_jsonb(repeat('x',25000)))),
+    pg_temp.context_value(pg_temp.gid(99001),'Time to read'),'{roleBehavior,text}',to_jsonb(repeat('x',27000)))),
   (select array_agg(distinct id order by id) from (
     select unnest(array[pg_temp.gid(52),pg_temp.gid(1001),pg_temp.gid(99001)]||pg_temp.compass_source_ids()) id
     union all select m.ai_interaction_message_id from (select * from ai.ai_interaction_message where ai_interaction_session_id=pg_temp.gid(6005)
-      order by sequence_number desc limit 24) m) ids))),'clear','25000 role characters pass SQL');
+      order by sequence_number desc limit 24) m) ids))),'clear','27000 role characters pass SQL');
 select is((select outcome from ai.solmind_inspect_explorer_context_v3(pg_temp.gid(1),pg_temp.gid(50),
   pg_temp.gid(24),pg_temp.gid(25),pg_temp.gid(6005),pg_temp.compact(jsonb_set(
-    pg_temp.context_value(pg_temp.gid(99001),'Time to read'),'{roleBehavior,text}',to_jsonb(repeat('x',25001)))),
+    pg_temp.context_value(pg_temp.gid(99001),'Time to read'),'{roleBehavior,text}',to_jsonb(repeat('x',27001)))),
   (select array_agg(distinct id order by id) from (
     select unnest(array[pg_temp.gid(52),pg_temp.gid(1001),pg_temp.gid(99001)]||pg_temp.compass_source_ids()) id
     union all select m.ai_interaction_message_id from (select * from ai.ai_interaction_message where ai_interaction_session_id=pg_temp.gid(6005)
-      order by sequence_number desc limit 24) m) ids))),'unavailable','25001 role characters fail SQL');
+      order by sequence_number desc limit 24) m) ids))),'unavailable','27001 role characters fail SQL');
 
 select is((select outcome from ai.solmind_inspect_explorer_context_v3(pg_temp.gid(1),pg_temp.gid(50),
   pg_temp.gid(24),pg_temp.gid(25),pg_temp.gid(6005),pg_temp.compact(jsonb_set(

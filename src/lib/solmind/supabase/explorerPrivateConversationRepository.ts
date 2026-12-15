@@ -139,6 +139,14 @@ function compassEvidence(value: unknown) {
 // context builder checks the same shape again (parseExplorerMemoryEvidence in context/explorerSafeContext.ts); this
 // file keeps its own copy because its approved imports do not include that module.
 const MEMORY_STOP_REFERENCE = /^s([1-9][0-9]{0,3})$/;
+// Message times (item 2, 2026-12-14): each stop also carries setDownLocalDate, the Explorer's local date of the
+// latest open set-down of a "not now" stop's topic (YYYY-MM-DD, a real date) or null when unknown; always null on
+// every other kind. The same rule as in context/explorerSafeContext.ts.
+function memoryLocalDate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const milliseconds = Date.parse(value + "T00:00:00Z");
+  return Number.isFinite(milliseconds) && new Date(milliseconds).toISOString().slice(0, 10) === value;
+}
 function memoryEvidence(value: unknown) {
   if (value === null) return null;
   const evidence = closedData(value, ["notes", "stops", "question", "outstanding"]);
@@ -174,8 +182,10 @@ function memoryEvidence(value: unknown) {
   });
   let previous = 0;
   const stops = dataArray(evidence.stops, 256).map(entry => {
-    const stop = closedData(entry, ["ref", "id", "kind", "scope", "topicId", "label", "candidates"]);
+    const stop = closedData(entry, ["ref", "id", "kind", "scope", "topicId", "label", "candidates", "setDownLocalDate"]);
     const number = typeof stop.ref === "string" ? Number(MEMORY_STOP_REFERENCE.exec(stop.ref)?.[1] ?? 0) : 0;
+    if (stop.kind === "not_now" ? !(stop.setDownLocalDate === null || memoryLocalDate(stop.setDownLocalDate))
+      : stop.setDownLocalDate !== null) throw new Error(FAILURE);
     // Stops come by their fixed number, ascending; a number is never reused. Fix round: a fourth kind, the
     // conversation-long stop of questions.
     if (number <= previous || !uuid(stop.id) || ids.has(stop.id) ||
@@ -202,7 +212,7 @@ function memoryEvidence(value: unknown) {
     } else if (stop.candidates !== null) throw new Error(FAILURE);
     previous = number; ids.add(stop.id);
     return Object.freeze({ ref: stop.ref as string, id: stop.id, kind: stop.kind, scope: stop.scope,
-      topicId: stop.topicId, label: stop.label, candidates });
+      topicId: stop.topicId, label: stop.label, candidates, setDownLocalDate: stop.setDownLocalDate });
   });
   if (stops.filter(stop => stop.kind === "stop_questions").length > 1) throw new Error(FAILURE);
   let question = null;

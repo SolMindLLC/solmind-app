@@ -260,11 +260,12 @@ describe("memory step 2: the read port's memory evidence", () => {
   const evidence = () => ({
     notes: [{ id: id(1), version: 3, whoseWords: "explorer_words", highlight: true, state: "current", notImportant: false, sourceMessageIds: [id(10), id(11)] },
       { id: id(2), version: 1, whoseWords: "virtual_guide_reading", highlight: false, state: "out_of_date", notImportant: true, sourceMessageIds: [id(12)] }],
-    stops: [{ ref: "s1", id: id(40), kind: "not_now", scope: null, topicId: id(20), label: null, candidates: null },
-      { ref: "s3", id: id(41), kind: "non_use", scope: "topic", topicId: id(20), label: "her sister", candidates: null },
-      { ref: "s7", id: id(43), kind: "stop_questions", scope: null, topicId: null, label: null, candidates: null },
+    stops: [{ ref: "s1", id: id(40), kind: "not_now", scope: null, topicId: id(20), label: null, candidates: null, setDownLocalDate: null },
+      { ref: "s3", id: id(41), kind: "non_use", scope: "topic", topicId: id(20), label: "her sister", candidates: null, setDownLocalDate: null },
+      { ref: "s7", id: id(43), kind: "stop_questions", scope: null, topicId: null, label: null, candidates: null, setDownLocalDate: null },
       { ref: "s12", id: id(42), kind: "non_use_pending", scope: null, topicId: null, label: "something about work",
-        candidates: [{ id: id(3), sourceMessageIds: [id(10)] }, { id: id(4), sourceMessageIds: [id(11), id(12)] }] }] as Record<string, unknown>[],
+        candidates: [{ id: id(3), sourceMessageIds: [id(10)] }, { id: id(4), sourceMessageIds: [id(11), id(12)] }],
+        setDownLocalDate: null }] as Record<string, unknown>[],
     question: { id: id(30), kind: "clarify_non_use", stopRef: "s12", noteId: null } as Record<string, unknown> | null,
     // Round 8: always present.
     outstanding: [] as unknown[],
@@ -278,6 +279,10 @@ describe("memory step 2: the read port's memory evidence", () => {
     expect((none.authority_context as Record<string, unknown>).memoryEvidence).toBeNull();
     const absent = await fixture(row({ explorerId: UUID, compassEvidence: [] })).repository.read(actor);
     expect(Object.hasOwn(absent.authority_context as object, "memoryEvidence")).toBe(false);
+    // Message times (item 2): a "not now" stop may carry the Explorer's local date of its latest set-down.
+    const dated = evidence(); dated.stops[0].setDownLocalDate = "2026-12-01";
+    const withDate = await fixture(row({ explorerId: UUID, compassEvidence: [], memoryEvidence: dated })).repository.read(actor);
+    expect(((withDate.authority_context as Record<string, unknown>).memoryEvidence as { stops: Record<string, unknown>[] }).stops[0].setDownLocalDate).toBe("2026-12-01");
     const empty = await fixture(row({ explorerId: UUID, compassEvidence: [], memoryEvidence: { notes: [], stops: [], question: null, outstanding: [] } })).repository.read(actor);
     expect((empty.authority_context as Record<string, unknown>).memoryEvidence).toEqual({ notes: [], stops: [], question: null, outstanding: [] });
   });
@@ -318,7 +323,7 @@ describe("memory step 2: the read port's memory evidence", () => {
       value => { value.stops[2].scope = "topic"; return value; },
       value => { value.stops[2].topicId = id(20); return value; },
       value => { value.stops[2].candidates = []; return value; },
-      value => { value.stops.push({ ref: "s13", id: id(44), kind: "stop_questions", scope: null, topicId: null, label: null, candidates: null }); return value; },
+      value => { value.stops.push({ ref: "s13", id: id(44), kind: "stop_questions", scope: null, topicId: null, label: null, candidates: null, setDownLocalDate: null }); return value; },
       value => { value.stops[0].id = value.notes[0].id; return value; },
       value => { value.stops[1].id = value.stops[0].id; return value; },
       value => { value.stops[1].kind = "paused"; return value; },
@@ -332,6 +337,20 @@ describe("memory step 2: the read port's memory evidence", () => {
       value => { value.stops[1].label = " padded"; return value; },
       value => { value.stops[1].label = "two\nlines"; return value; },
       value => { delete value.stops[1].label; return value; },
+      // Message times (item 2): setDownLocalDate is a real date or null on a "not now" stop (stops[0]) and null on
+      // every other kind; the key is always there.
+      value => { delete value.stops[0].setDownLocalDate; return value; },
+      value => { delete value.stops[1].setDownLocalDate; return value; },
+      value => { value.stops[0].setDownLocalDate = ""; return value; },
+      value => { value.stops[0].setDownLocalDate = "2026-12-1"; return value; },
+      value => { value.stops[0].setDownLocalDate = "2026-02-30"; return value; },
+      value => { value.stops[0].setDownLocalDate = "2026-13-01"; return value; },
+      value => { value.stops[0].setDownLocalDate = "2026-12-01T00:00:00Z"; return value; },
+      value => { value.stops[0].setDownLocalDate = 20261201; return value; },
+      value => { value.stops[1].setDownLocalDate = "2026-12-01"; return value; },
+      value => { value.stops[2].setDownLocalDate = "2026-12-01"; return value; },
+      value => { value.stops[3].setDownLocalDate = "2026-12-01"; return value; },
+      value => { value.stops[0].setDownAt = "2026-12-01T10:00:00Z"; return value; },
       value => { value.question = { id: "q", kind: "clarify_non_use", stopRef: "s12", noteId: null }; return value; },
       value => { value.question!.kind = "offer"; return value; },
       value => { value.question!.stopRef = "12"; return value; },
@@ -346,7 +365,7 @@ describe("memory step 2: the read port's memory evidence", () => {
     // More than the bound of either list.
     const many = evidence() as Value;
     (many as unknown as { stops: unknown[] }).stops = Array.from({ length: 257 }, (_unused, index) =>
-      ({ ref: "s" + (index + 1), id: id(1000 + index), kind: "non_use", scope: "material", topicId: null, label: "label " + index, candidates: null }));
+      ({ ref: "s" + (index + 1), id: id(1000 + index), kind: "non_use", scope: "material", topicId: null, label: "label " + index, candidates: null, setDownLocalDate: null }));
     await expect(fixture(row({ explorerId: UUID, compassEvidence: [], memoryEvidence: many })).repository.read(actor)).rejects.toThrow(FAILURE);
     // Compass evidence stays required and strict beside it.
     await expect(fixture(row({ explorerId: UUID, memoryEvidence: null })).repository.read(actor)).rejects.toThrow(FAILURE);

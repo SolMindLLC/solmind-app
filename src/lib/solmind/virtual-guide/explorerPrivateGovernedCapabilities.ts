@@ -29,6 +29,8 @@ export function createExplorerPrivateGovernedCapabilities(input: Readonly<{
   // Memory step 2: the token counter for memory's recognition labels (explorerMemoryTokenCount.ts), supplied by the
   // server composition. Without it a conversation with memory evidence gets no context, so its Send is not dispatched.
   fitMemoryLabels?: ExplorerMemoryLabelFitter;
+  // Message times (item 2): this server's clock for the time section, Date.now when absent. Supplied only by tests.
+  now?: () => number;
 }>): Capabilities {
   const configuration = parseExplorerPrivateConfigurationCandidate(input.configuration);
   const modelName = parseOpenAiModelName(input.modelName);
@@ -52,7 +54,8 @@ export function createExplorerPrivateGovernedCapabilities(input: Readonly<{
     rendererVerificationReceiptSha256, signalVerificationReceiptSha256, modelPolicyVersion, resourcePolicyVersion, modelName })).digest("hex").toUpperCase();
   const builder = createPrivateGovernedExplorerConversationContextBuilder({ repository: { read: input.repository.read },
     packId, expectedScope, methodologySource,
-    ...(typeof input.fitMemoryLabels === "function" ? { fitMemoryLabels: input.fitMemoryLabels } : {}), configuration: {
+    ...(typeof input.fitMemoryLabels === "function" ? { fitMemoryLabels: input.fitMemoryLabels } : {}),
+    ...(typeof input.now === "function" ? { now: input.now } : {}), configuration: {
       promptVersion: configuration.promptVersion, instructionVersion: configuration.instructionVersion, roleVersion: configuration.roleVersion,
       globalPolicy: { version: configuration.globalPolicy.version, text: configuration.globalPolicy.text },
       roleBehavior: { version: configuration.roleBehavior.version, text: configuration.roleBehavior.text },

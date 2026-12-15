@@ -36,7 +36,8 @@ const readJson = (name: string): unknown => JSON.parse(readFileSync(fixture(name
 const golden = (value: unknown) => JSON.stringify(value);
 function check(name: string, text: string): void {
   if (WRITE) writeFileSync(fixture(name), text + "\n", "utf8");
-  expect(readFileSync(fixture(name), "utf8")).toBe(text + "\n");
+  // A checkout may give the fixture files CRLF line endings (the repository converts text files); compare as LF.
+  expect(readFileSync(fixture(name), "utf8").replace(/\r\n/g, "\n")).toBe(text + "\n");
 }
 
 const uuid = (number: number) => `0a000000-0000-4000-8000-${number.toString(16).padStart(12, "0")}`;

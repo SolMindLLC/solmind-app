@@ -29,9 +29,10 @@ export const EXPLORER_SAFE_CONTEXT_LIMITS = Object.freeze({
   explorerDisplayNameCharacters: 120,
   explorerSafeGuardrailCharacters: 2_000,
   policyTextCharacters: 20_000,
-  // Paul's approved figure (2026-11-16): the Virtual Guide's own role rules only. The policy and crisis texts keep
-  // policyTextCharacters. The database holds the same figure (ai.solmind_inspect_explorer_context_v3).
-  roleBehaviorTextCharacters: 25_000,
+  // Paul's approved figure (25,000 on 2026-11-16; 27,000 on 2026-12-14 at 23:13:09 CST): the Virtual Guide's own
+  // role rules only. The policy and crisis texts keep policyTextCharacters. The database holds the same figure
+  // (ai.solmind_inspect_explorer_context_v3).
+  roleBehaviorTextCharacters: 27_000,
   methodologyTextCharacters: 24_000,
   onboardingAnswerCharacters: 2_000,
   focusItemCount: 8,
@@ -67,6 +68,23 @@ export const EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION =
 export const EXPLORER_MEMORY_CONTEXT_VERSION = "explorer-memory-context.v1" as const;
 export const EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION =
   "wi007-v0.1+onboarding-fields-v2+compass-v9+memory-v1" as const;
+// Message times (item 2, Paul's answers of 2026-12-14 to his test of 2026-12-02): one more section, timeContext,
+// in every ordinary reply's context. It carries the time each supplied message was sent, the time of the immediate
+// message, a yes or no worked out by SolMind for "back after at least thirty minutes", and for each open "not now"
+// stop whether its latest set-down was on an earlier day for the Explorer (true, false, or null for unknown). No time
+// zone, offset or local time is in it. The Compass section (version 9) and the memory section (version 1) keep
+// their exact bytes. The section is tied to two contract versions both ways: they require it and no other version
+// allows it. The two versions above without "+time-v1" are no longer built and the assembler refuses them; their
+// constants stay as the names of the section revisions the new versions extend. Migration
+// 20261215000000_explorer_message_times.sql rebuilds the section and compares it exactly before a Send is prepared.
+export const EXPLORER_TIME_CONTEXT_VERSION = "explorer-time-context.v1" as const;
+export const EXPLORER_COMPASS_TIME_CONTEXT_CONTRACT_VERSION =
+  "wi007-v0.1+onboarding-fields-v2+compass-v9+time-v1" as const;
+export const EXPLORER_MEMORY_TIME_CONTEXT_CONTRACT_VERSION =
+  "wi007-v0.1+onboarding-fields-v2+compass-v9+memory-v1+time-v1" as const;
+// "Back after at least thirty minutes": the immediate message's time is at least this many seconds after the time
+// of the last supplied message. The database holds the same figure (ai.solmind_time_context_v1).
+export const EXPLORER_TIME_CONTEXT_RETURN_SECONDS = 1_800;
 export const EXPLORER_MEMORY_CONTEXT_LIMITS = Object.freeze({
   // Bounds of the lists as read; the sources bound of a Send is the tighter limit in practice.
   notes: 256, stops: 256, noteSourceMessages: 16, labelCharacters: 80,
@@ -367,6 +385,18 @@ function memoryOutstandingShape(kind: unknown, scope: unknown, topicId: unknown,
   return false;
 }
 
+// Message times (item 2). `messages` has one entry for each entry of currentSessionMessages, in the same order and
+// with the same order number; every time is universal time cut to the second, in the form YYYY-MM-DDTHH:MM:SSZ.
+// `setDown` has one entry for each "not now" stop of the memory section, in the same order, named by its reference
+// (an empty list when there is no memory section).
+export type ExplorerTimeContext = {
+  version: typeof EXPLORER_TIME_CONTEXT_VERSION;
+  messages: ReadonlyArray<{ order: number; sentAt: string }>;
+  immediate: { sentAt: string };
+  backAfterThirtyMinutes: boolean;
+  setDown: ReadonlyArray<{ stopRef: string; earlierDay: boolean | null }>;
+};
+
 export type ExplorerSafeContext = {
   contractVersion: string;
   aiRole: "solmind_virtual_guide";
@@ -377,10 +407,12 @@ export type ExplorerSafeContext = {
   methodologyContext: VersionedText;
   sessionContext: SessionContext;
   approvedContinuity: ReadonlyArray<ApprovedContinuityItem>;
-  // Present exactly when contractVersion is EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION or the memory contract version.
+  // Present exactly when contractVersion is one of the two versions that end in "+time-v1".
   compassContext?: ExplorerCompassContext;
-  // Present exactly when contractVersion is EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION.
+  // Present exactly when contractVersion is EXPLORER_MEMORY_TIME_CONTEXT_CONTRACT_VERSION.
   memoryContext?: ExplorerMemoryContext;
+  // Present exactly when the Compass section is (item 2).
+  timeContext?: ExplorerTimeContext;
   currentSessionMessages: ReadonlyArray<CurrentSessionMessage>;
   immediateExplorerMessage: ImmediateExplorerMessage;
   outputRequirements: OutputRequirements;
@@ -1233,6 +1265,10 @@ export type ExplorerMemoryEvidenceStop = Readonly<{
   ref: string; id: string; kind: "not_now" | "non_use" | "non_use_pending" | "stop_questions";
   scope: "material" | "topic" | null; topicId: string | null; label: string | null;
   candidates: readonly Readonly<{ id: string; sourceMessageIds: readonly string[] }>[] | null;
+  // Item 2: for a "not now" stop, the Explorer's local date (YYYY-MM-DD) of the latest open set-down of the same
+  // topic, worked out by the database from the offset saved with the Send that carried the Explorer's message; null
+  // when that is unknown, and null for every other kind. It stays on the server: it is never put into the context.
+  setDownLocalDate: string | null;
 }>;
 export const EXPLORER_MEMORY_STOP_CANDIDATE_LIMIT = 3;
 export type ExplorerMemoryEvidence = Readonly<{
@@ -1244,6 +1280,13 @@ export type ExplorerMemoryEvidence = Readonly<{
 export const EXPLORER_MEMORY_EVIDENCE_FAILURE = "explorer_memory_evidence_invalid";
 const MEMORY_EVIDENCE_LABEL_PROHIBITED = /[\u0000-\u001f\u007f-\u009f\u200b-\u200d\u2028-\u202e\u2060\u2066-\u2069\ufeff]/u;
 const MEMORY_EVIDENCE_LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
+// Item 2: a calendar date exactly as YYYY-MM-DD, and a real one.
+const MEMORY_EVIDENCE_LOCAL_DATE = /^\d{4}-\d{2}-\d{2}$/;
+function memoryEvidenceLocalDate(value: unknown): value is string {
+  if (typeof value !== "string" || !MEMORY_EVIDENCE_LOCAL_DATE.test(value)) return false;
+  const milliseconds = Date.parse(value + "T00:00:00Z");
+  return Number.isFinite(milliseconds) && new Date(milliseconds).toISOString().slice(0, 10) === value;
+}
 // The parsed, frozen evidence; null stays null. Throws EXPLORER_MEMORY_EVIDENCE_FAILURE on any other value.
 export function parseExplorerMemoryEvidence(value: unknown): ExplorerMemoryEvidence | null {
   if (value === null) return null;
@@ -1297,8 +1340,11 @@ export function parseExplorerMemoryEvidence(value: unknown): ExplorerMemoryEvide
   });
   let previous = 0;
   const stops = list(evidence.stops, limits.stops).map((entry): ExplorerMemoryEvidenceStop => {
-    const stop = closed(entry, ["ref", "id", "kind", "scope", "topicId", "label", "candidates"]);
+    const stop = closed(entry, ["ref", "id", "kind", "scope", "topicId", "label", "candidates", "setDownLocalDate"]);
     const number = typeof stop.ref === "string" ? Number(MEMORY_STOP_REF_PATTERN.exec(stop.ref)?.[1] ?? 0) : 0;
+    // Item 2: a date or null on a "not now" stop, null on every other kind.
+    if (stop.kind === "not_now" ? !(stop.setDownLocalDate === null || memoryEvidenceLocalDate(stop.setDownLocalDate))
+      : stop.setDownLocalDate !== null) return refuse();
     // Stops come by their fixed number, ascending; a number is never reused.
     if (number <= previous || !uuid(stop.id) || ids.has(stop.id) ||
         (stop.kind !== "not_now" && stop.kind !== "non_use" && stop.kind !== "non_use_pending" && stop.kind !== "stop_questions") ||
@@ -1326,7 +1372,8 @@ export function parseExplorerMemoryEvidence(value: unknown): ExplorerMemoryEvide
     } else if (stop.candidates !== null) return refuse();
     previous = number; ids.add(stop.id);
     return Object.freeze({ ref: stop.ref as string, id: stop.id, kind: stop.kind, scope: stop.scope,
-      topicId: stop.topicId as string | null, label: stop.label as string | null, candidates });
+      topicId: stop.topicId as string | null, label: stop.label as string | null, candidates,
+      setDownLocalDate: stop.setDownLocalDate as string | null });
   });
   // At most one open question stop in a conversation.
   if (stops.filter(stop => stop.kind === "stop_questions").length > 1) return refuse();
@@ -1459,6 +1506,64 @@ function parseMemoryContext(value: unknown, history: ReadonlyArray<CurrentSessio
   return { version: EXPLORER_MEMORY_CONTEXT_VERSION, notes, stops, outstanding, question };
 }
 
+// Message times (item 2): strict shape of the time section. Closed keys at every level. The yes or no for the
+// thirty-minute return is recomputed here from the section's own two times, so a section whose flag disagrees with
+// its times is refused. The earlier-day values cannot be recomputed here (the dates stay in the server's evidence);
+// the database recomputes them before a Send is prepared.
+const TIME_CONTEXT_INSTANT_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+function timeContextInstant(value: unknown): number | null {
+  if (typeof value !== "string" || !TIME_CONTEXT_INSTANT_PATTERN.test(value)) return null;
+  const milliseconds = Date.parse(value);
+  return Number.isFinite(milliseconds) && new Date(milliseconds).toISOString().slice(0, 19) + "Z" === value
+    ? milliseconds : null;
+}
+// The one rule for the flag, used by the builder and by the parser: true when the immediate message's time is at
+// least thirty minutes after the last supplied message's time; false otherwise and false with no earlier message.
+export function explorerBackAfterThirtyMinutes(lastSentAt: string | null, immediateSentAt: string): boolean {
+  const immediate = timeContextInstant(immediateSentAt);
+  if (immediate === null) fail("explorer_context_invalid_envelope");
+  if (lastSentAt === null) return false;
+  const last = timeContextInstant(lastSentAt);
+  if (last === null) fail("explorer_context_invalid_envelope");
+  return immediate - last >= EXPLORER_TIME_CONTEXT_RETURN_SECONDS * 1_000;
+}
+function parseTimeContext(value: unknown, history: ReadonlyArray<CurrentSessionMessage>,
+  memoryContext: ExplorerMemoryContext | undefined): ExplorerTimeContext {
+  const object = parsePlainObject(value);
+  assertExactKeys(object, ["version", "messages", "immediate", "backAfterThirtyMinutes", "setDown"]);
+  if (object.version !== EXPLORER_TIME_CONTEXT_VERSION || !Array.isArray(object.messages) || !Array.isArray(object.setDown) ||
+      object.messages.length !== history.length) {
+    fail("explorer_context_invalid_envelope");
+  }
+  // One entry for each supplied message, in the same order (the history is in order 0, 1, 2 ...).
+  const messages = [...object.messages as unknown[]].map((candidate, index) => {
+    const entry = parsePlainObject(candidate);
+    assertExactKeys(entry, ["order", "sentAt"]);
+    if (entry.order !== history[index].order || timeContextInstant(entry.sentAt) === null) fail("explorer_context_invalid_envelope");
+    return { order: history[index].order, sentAt: entry.sentAt as string };
+  });
+  const immediate = parsePlainObject(object.immediate);
+  assertExactKeys(immediate, ["sentAt"]);
+  if (timeContextInstant(immediate.sentAt) === null) fail("explorer_context_invalid_envelope");
+  const immediateSentAt = immediate.sentAt as string;
+  const backAfterThirtyMinutes = parseBoolean(object.backAfterThirtyMinutes);
+  if (backAfterThirtyMinutes !== explorerBackAfterThirtyMinutes(
+    messages.length === 0 ? null : messages[messages.length - 1].sentAt, immediateSentAt)) fail("explorer_context_invalid_envelope");
+  // Exactly the "not now" stops of the memory section, in order; none without a memory section.
+  const expected = (memoryContext?.stops ?? []).filter(stop => stop.kind === "not_now").map(stop => stop.ref);
+  if (object.setDown.length !== expected.length) fail("explorer_context_invalid_envelope");
+  const setDown = [...object.setDown as unknown[]].map((candidate, index) => {
+    const entry = parsePlainObject(candidate);
+    assertExactKeys(entry, ["stopRef", "earlierDay"]);
+    if (entry.stopRef !== expected[index] || !(entry.earlierDay === null || typeof entry.earlierDay === "boolean")) {
+      fail("explorer_context_invalid_envelope");
+    }
+    return { stopRef: expected[index], earlierDay: entry.earlierDay as boolean | null };
+  });
+  return { version: EXPLORER_TIME_CONTEXT_VERSION, messages, immediate: { sentAt: immediateSentAt },
+    backAfterThirtyMinutes, setDown };
+}
+
 function deepFreeze<T>(value: T): DeepReadonly<T> {
   if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
     for (const nested of Object.values(value as Record<string, unknown>)) {
@@ -1473,7 +1578,7 @@ export function assembleExplorerSafeContext(
   input: unknown,
 ): ExplorerSafeContextAssembly {
   const envelope = parsePlainObject(input);
-  assertExactKeys(envelope, TOP_LEVEL_KEYS, ["compassContext", "memoryContext"]);
+  assertExactKeys(envelope, TOP_LEVEL_KEYS, ["compassContext", "memoryContext", "timeContext"]);
 
   if (
     envelope.aiRole !== SOLMIND_AI_ROLES.VIRTUAL_GUIDE ||
@@ -1494,12 +1599,17 @@ export function assembleExplorerSafeContext(
   // Memory step 2: the memory section exists only under its own contract version, which also requires the Compass
   // section; under every other version the memory section is refused.
   const hasMemoryContext = Object.prototype.hasOwnProperty.call(envelope, "memoryContext");
-  if (hasMemoryContext !== (contractVersion === EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION) ||
-      hasCompassContext !== (contractVersion === EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION ||
-        contractVersion === EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION) ||
+  // Message times (item 2): the time section exists exactly under the two versions that end in "+time-v1". Both
+  // require the Compass section and the time section; the second also requires the memory section. Every other
+  // version that begins like a Compass version is refused, the two older ordinary-reply versions included.
+  const hasTimeContext = Object.prototype.hasOwnProperty.call(envelope, "timeContext");
+  const compassTimeVersion = contractVersion === EXPLORER_COMPASS_TIME_CONTEXT_CONTRACT_VERSION;
+  const memoryTimeVersion = contractVersion === EXPLORER_MEMORY_TIME_CONTEXT_CONTRACT_VERSION;
+  if (hasMemoryContext !== memoryTimeVersion ||
+      hasCompassContext !== (compassTimeVersion || memoryTimeVersion) ||
+      hasTimeContext !== (compassTimeVersion || memoryTimeVersion) ||
       (contractVersion.startsWith("wi007-v0.1+onboarding-fields-v2+compass-") &&
-        contractVersion !== EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION &&
-        contractVersion !== EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION)) {
+        !compassTimeVersion && !memoryTimeVersion)) {
     fail("explorer_context_invalid_envelope");
   }
   const binding = parseBinding(envelope.explorerBinding);
@@ -1542,6 +1652,7 @@ export function assembleExplorerSafeContext(
         ...compassContext.waypoints.map(waypoint => waypoint.id), ...compassContext.drafts.map(draft => draft.id),
         ...compassContext.offers.map(offer => offer.id)]))
     : undefined;
+  const timeContext = hasTimeContext ? parseTimeContext(envelope.timeContext, currentSessionMessages, memoryContext) : undefined;
   const outputRequirements = parseOutputRequirements(envelope.outputRequirements);
 
   const context: ExplorerSafeContext = {
@@ -1558,6 +1669,8 @@ export function assembleExplorerSafeContext(
     ...(compassContext === undefined ? {} : { compassContext }),
     // Memory step 2: directly after the Compass section, only when supplied.
     ...(memoryContext === undefined ? {} : { memoryContext }),
+    // Message times (item 2): directly after the memory section (or the Compass section), only when supplied.
+    ...(timeContext === undefined ? {} : { timeContext }),
     currentSessionMessages,
     immediateExplorerMessage,
     outputRequirements,

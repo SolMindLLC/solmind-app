@@ -5,7 +5,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path=public,extensions,pg_catalog,pg_temp;
 set local statement_timeout='120s';
-select plan(59);
+select plan(64);
 
 select is((select count(*)::integer from pg_class c join pg_namespace n on n.oid=c.relnamespace
   where n.nspname='methodology' and c.relkind='r'),5,'five named methodology tables exist after additive governance');
@@ -139,17 +139,21 @@ select ok(not methodology.screen_result_valid(pg_temp.screen_result('review',
 -- each tied to its own contract version. Synthetic envelopes; only the keys, versions and methodology layer matter.
 -- Lane 7 amendment (2026-11-06): compass-v6 replaces compass-v5; the base envelope stays accepted.
 -- REV302b amendment (2026-11-06): compass-v7 replaces compass-v6; the base envelope stays accepted.
-create function pg_temp.s3_envelope(version text,with_compass boolean) returns text language sql immutable as $$
+-- Message times (2026-12-14): an ordinary reply's envelope also carries the time section, under the two
+-- versions that end in +time-v1; the two ordinary-reply versions from before it are no longer accepted.
+-- with_time: null gives the time section exactly when the Compass section is there.
+create function pg_temp.s3_envelope(version text,with_compass boolean,with_time boolean default null) returns text language sql immutable as $$
   select (jsonb_build_object('contractVersion',version,'aiRole','solmind_virtual_guide','actorRoleContext','explorer',
     'globalPolicy','{}'::jsonb,'roleBehavior','{}'::jsonb,'crisisBehavior','{}'::jsonb,
     'methodologyContext',jsonb_build_object('version','methodology:f5130000-0000-4000-8000-000000000001','text','Synthetic method.'),
     'sessionContext','{}'::jsonb,'approvedContinuity','[]'::jsonb,'currentSessionMessages','[]'::jsonb,
     'immediateExplorerMessage','{}'::jsonb,'outputRequirements','{}'::jsonb)
-    ||case when with_compass then '{"compassContext":{}}'::jsonb else '{}'::jsonb end)::text
+    ||case when with_compass then '{"compassContext":{}}'::jsonb else '{}'::jsonb end
+    ||case when coalesce(with_time,with_compass) then '{"timeContext":{}}'::jsonb else '{}'::jsonb end)::text
 $$;
 select ok(methodology.serialized_methodology_valid(pg_temp.s3_envelope('wi007-v0.1+onboarding-fields-v2',false),
   'f5130000-0000-4000-8000-000000000001','Synthetic method.'),'S3: the existing twelve-key envelope with its version stays valid');
-select ok(methodology.serialized_methodology_valid(pg_temp.s3_envelope('wi007-v0.1+onboarding-fields-v2+compass-v9',true),
+select ok(methodology.serialized_methodology_valid(pg_temp.s3_envelope('wi007-v0.1+onboarding-fields-v2+compass-v9+time-v1',true),
   'f5130000-0000-4000-8000-000000000001','Synthetic method.'),'S3: the envelope with the Compass section and the new version is valid');
 select ok(not methodology.serialized_methodology_valid(pg_temp.s3_envelope('wi007-v0.1+onboarding-fields-v2+compass-v1',true),
   'f5130000-0000-4000-8000-000000000001','Synthetic method.'),'S5: the retired compass-v1 envelope with its section refuses');
@@ -159,7 +163,7 @@ select ok(not methodology.serialized_methodology_valid(pg_temp.s3_envelope('wi00
   'f5130000-0000-4000-8000-000000000001','Synthetic method.'),'S6b: the retired compass-v2 envelope without its section refuses');
 select ok(not methodology.serialized_methodology_valid(pg_temp.s3_envelope('wi007-v0.1+onboarding-fields-v2',true),
   'f5130000-0000-4000-8000-000000000001','Synthetic method.'),'S3: the Compass section under the previous version refuses');
-select ok(not methodology.serialized_methodology_valid(pg_temp.s3_envelope('wi007-v0.1+onboarding-fields-v2+compass-v9',false),
+select ok(not methodology.serialized_methodology_valid(pg_temp.s3_envelope('wi007-v0.1+onboarding-fields-v2+compass-v9+time-v1',false),
   'f5130000-0000-4000-8000-000000000001','Synthetic method.'),'S3: the new version without the Compass section refuses');
 select ok(not methodology.serialized_methodology_valid(pg_temp.s3_envelope('wi007-v0.1+onboarding-fields-v2+compass-v10',true),
   'f5130000-0000-4000-8000-000000000001','Synthetic method.'),'S3: any other version with the Compass section refuses');
@@ -169,12 +173,24 @@ select ok(not methodology.serialized_methodology_valid(pg_temp.s3_envelope('wi00
   'f5130000-0000-4000-8000-000000000001','Synthetic method.'),'CV: the retired compass-v6 envelope with its section refuses');
 select ok(not methodology.serialized_methodology_valid(pg_temp.s3_envelope('wi007-v0.1+onboarding-fields-v2+compass-v7',true),
   'f5130000-0000-4000-8000-000000000001','Synthetic method.'),'REV391: the retired compass-v7 envelope with its section refuses');
-select ok(not methodology.serialized_methodology_valid((pg_temp.s3_envelope('wi007-v0.1+onboarding-fields-v2+compass-v9',true)::jsonb
+select ok(not methodology.serialized_methodology_valid((pg_temp.s3_envelope('wi007-v0.1+onboarding-fields-v2+compass-v9+time-v1',true)::jsonb
   ||'{"drafts":[]}'::jsonb)::text,'f5130000-0000-4000-8000-000000000001','Synthetic method.'),'S3: an extra top-level key still refuses');
-select ok(not methodology.serialized_methodology_valid(pg_temp.s3_envelope('wi007-v0.1+onboarding-fields-v2+compass-v9',true),
+select ok(not methodology.serialized_methodology_valid(pg_temp.s3_envelope('wi007-v0.1+onboarding-fields-v2+compass-v9+time-v1',true),
   'f5130000-0000-4000-8000-000000000002','Synthetic method.'),'S3: the methodology version is still bound under the new version');
-select ok(not methodology.serialized_methodology_valid(pg_temp.s3_envelope('wi007-v0.1+onboarding-fields-v2+compass-v9',true),
+select ok(not methodology.serialized_methodology_valid(pg_temp.s3_envelope('wi007-v0.1+onboarding-fields-v2+compass-v9+time-v1',true),
   'f5130000-0000-4000-8000-000000000001','Other method.'),'S3: the methodology text is still bound under the new version');
+select ok(not methodology.serialized_methodology_valid(pg_temp.s3_envelope('wi007-v0.1+onboarding-fields-v2+compass-v9',true,false),
+  'f5130000-0000-4000-8000-000000000001','Synthetic method.'),'message times: the ordinary-reply version from before the time section refuses');
+select ok(not methodology.serialized_methodology_valid(pg_temp.s3_envelope('wi007-v0.1+onboarding-fields-v2+compass-v9',true,true),
+  'f5130000-0000-4000-8000-000000000001','Synthetic method.'),'message times: and refuses with the time section too');
+select ok(not methodology.serialized_methodology_valid(pg_temp.s3_envelope('wi007-v0.1+onboarding-fields-v2+compass-v9+time-v1',true,false),
+  'f5130000-0000-4000-8000-000000000001','Synthetic method.'),'message times: the new version without the time section refuses');
+select ok(methodology.serialized_methodology_valid((pg_temp.s3_envelope('wi007-v0.1+onboarding-fields-v2+compass-v9+memory-v1+time-v1',true)::jsonb
+  ||'{"memoryContext":{}}'::jsonb)::text,'f5130000-0000-4000-8000-000000000001','Synthetic method.'),
+  'message times: the envelope with the Compass, memory and time sections and its version is valid');
+select ok(not methodology.serialized_methodology_valid((pg_temp.s3_envelope('wi007-v0.1+onboarding-fields-v2+compass-v9+memory-v1',true,false)::jsonb
+  ||'{"memoryContext":{}}'::jsonb)::text,'f5130000-0000-4000-8000-000000000001','Synthetic method.'),
+  'message times: the memory version from before the time section refuses');
 select ok((select p.provolatile='i' and not p.prosecdef and p.proconfig@>array['search_path=""']
     and p.proowner=(select oid from pg_roles where rolname='postgres')
     and not exists(select 1 from unnest(array['anon','authenticated','service_role']) r(name)

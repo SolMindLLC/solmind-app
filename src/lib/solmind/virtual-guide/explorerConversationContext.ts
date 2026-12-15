@@ -8,13 +8,15 @@ import type {
   PrivateExplorerConversationContextBuilder,
 } from "./explorerConversationComposition";
 import {
-  EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION,
   EXPLORER_COMPASS_CONTEXT_ROUTE_KINDS,
   EXPLORER_COMPASS_CONTEXT_VERSION,
-  EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION,
+  EXPLORER_COMPASS_TIME_CONTEXT_CONTRACT_VERSION,
   EXPLORER_MEMORY_CONTEXT_VERSION,
+  EXPLORER_MEMORY_TIME_CONTEXT_CONTRACT_VERSION,
   EXPLORER_ONBOARDING_CONTINUITY_FIELDS,
   EXPLORER_SAFE_CONTEXT_LIMITS,
+  EXPLORER_TIME_CONTEXT_VERSION,
+  explorerBackAfterThirtyMinutes,
   parseExplorerMemoryEvidence,
   type ExplorerMemoryEvidence,
 } from "../context/explorerSafeContext";
@@ -34,10 +36,12 @@ import {
 export const EXPLORER_CONVERSATION_CONTEXT_SELECTION_VERSION = "wi007-v0.1+onboarding-fields-v2";
 // Chat step slice S3 (2026-11-03): the private (AV3) entries add the saved Compass and
 // Waypoint section for ordinary replies; classification-only turns and AV2 use the base revision.
-export const EXPLORER_PRIVATE_CONVERSATION_CONTEXT_SELECTION_VERSION = EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION;
+// Message times (item 2, 2026-12-14): every ordinary reply also carries the time section, so both revisions below
+// now end in "+time-v1". Classification-only turns and AV2 are unchanged and carry no times.
+export const EXPLORER_PRIVATE_CONVERSATION_CONTEXT_SELECTION_VERSION = EXPLORER_COMPASS_TIME_CONTEXT_CONTRACT_VERSION;
 // Memory step 2 (2026-11-17): an ordinary reply in a conversation whose read supplies memory evidence also carries
 // the memory section, under its own revision. Classification-only turns, AV2 and a null evidence are unchanged.
-export const EXPLORER_PRIVATE_MEMORY_CONVERSATION_CONTEXT_SELECTION_VERSION = EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION;
+export const EXPLORER_PRIVATE_MEMORY_CONVERSATION_CONTEXT_SELECTION_VERSION = EXPLORER_MEMORY_TIME_CONTEXT_CONTRACT_VERSION;
 
 type VersionedText = Readonly<{ version: string; text: string }>;
 // Supplied only by a future explicitly approved server activation. This is not
@@ -350,6 +354,43 @@ function memoryContext(state: ConversationState, evidence: ExplorerMemoryEvidenc
   };
 }
 
+// Message times (item 2, Paul's answers of 2026-12-14). The time section of an ordinary reply's context:
+// - the time each supplied message was saved, in universal time, cut (not rounded) to the second;
+// - the time of the immediate message: this server's clock now (the message is not saved yet; the database accepts
+//   the value only inside a plausibility window around its own clock and saves its own time a moment later);
+// - backAfterThirtyMinutes, worked out here: at least thirty minutes between the last supplied message and now;
+// - for each open "not now" stop, earlierDay, worked out here from the set-down's local date in the server-only
+//   memory evidence and today's date at the offset the browser reported with this Send. It is null (unknown) when
+//   this Send has no offset or the evidence has no date; nothing is guessed from the server's clock or a zone name.
+// The offset, the time zone name and every local date stay out of the section. The database rebuilds the same
+// section (ai.solmind_time_context_v1) and refuses any difference.
+function timeContext(state: ConversationState, evidence: ExplorerMemoryEvidence | undefined,
+  command: Parameters<ExplorerConversationContextBuilder>[0]["command"], now: () => number) {
+  if (typeof now !== "function") invalid();
+  const clock: unknown = now();
+  if (typeof clock !== "number" || !Number.isFinite(clock) || Math.abs(clock) > 8_640_000_000_000_000) invalid();
+  const immediate = new Date(clock).toISOString().slice(0, 19) + "Z";
+  // Each saved time is read as a time, whatever offset and precision the database wrote it with, and then cut
+  // (not rounded) to the second in universal time.
+  const messages = state.messages.slice(-24).map((message, order) => {
+    const saved = typeof message.createdAt === "string" ? Date.parse(message.createdAt) : Number.NaN;
+    if (!Number.isFinite(saved)) invalid();
+    return { order, sentAt: new Date(saved).toISOString().slice(0, 19) + "Z" };
+  });
+  const offset = command.utcOffsetMinutes;
+  const today = typeof offset === "number" && Number.isSafeInteger(offset) && offset >= -840 && offset <= 840
+    ? new Date(Date.parse(immediate) + offset * 60_000).toISOString().slice(0, 10) : null;
+  return {
+    version: EXPLORER_TIME_CONTEXT_VERSION,
+    messages,
+    immediate: { sentAt: immediate },
+    backAfterThirtyMinutes: explorerBackAfterThirtyMinutes(
+      messages.length === 0 ? null : messages[messages.length - 1].sentAt, immediate),
+    setDown: (evidence?.stops ?? []).filter(stop => stop.kind === "not_now").map(stop => ({ stopRef: stop.ref,
+      earlierDay: today === null || stop.setDownLocalDate === null ? null : stop.setDownLocalDate < today })),
+  };
+}
+
 type SharedContextBuilder = (turn: Parameters<ExplorerConversationContextBuilder>[0] &
   Partial<Pick<Parameters<PrivateExplorerConversationContextBuilder>[0], "mode">>) => ReturnType<ExplorerConversationContextBuilder>;
 function validatePrivateMode(authorizationContract: "AV2" | "AV3", mode: unknown): void {
@@ -362,6 +403,8 @@ type ConversationContextBuilderInput = {
   // Memory step 2: the token counter for the recognition labels (see memoryContext above). Optional only so that
   // builders for conversations without memory evidence are created as before.
   fitMemoryLabels?: ExplorerMemoryLabelFitter;
+  // Message times (item 2): this server's clock in milliseconds, Date.now when absent. Supplied only by tests.
+  now?: () => number;
 };
 function createConversationContextBuilder(input: ConversationContextBuilderInput,
   authorizationContract: "AV2" | "AV3",
@@ -384,6 +427,10 @@ function createConversationContextBuilder(input: ConversationContextBuilderInput
     // only when the read supplied memory evidence; null or absent evidence leaves the context exactly as before.
     const memory = compass !== undefined && facts.memoryEvidence != null
       ? memoryContext(state, facts.memoryEvidence, input.fitMemoryLabels) : undefined;
+    // Message times (item 2): the time section whenever the Compass section is built, so never in
+    // classification-only mode and never under AV2.
+    const time = compass === undefined ? undefined
+      : timeContext(state, facts.memoryEvidence ?? undefined, command, input.now ?? Date.now);
     const contextInput = {
       contractVersion: compass === undefined ? EXPLORER_CONVERSATION_CONTEXT_SELECTION_VERSION
         : memory === undefined ? EXPLORER_PRIVATE_CONVERSATION_CONTEXT_SELECTION_VERSION
@@ -398,6 +445,7 @@ function createConversationContextBuilder(input: ConversationContextBuilderInput
         sourceId: facts.onboarding.responseId, order, ...binding, field, content: facts.onboarding.answers[field] })),
       ...(compass === undefined ? {} : { compassContext: compass.section }),
       ...(memory === undefined ? {} : { memoryContext: memory.section }),
+      ...(time === undefined ? {} : { timeContext: time }),
       currentSessionMessages: recent.map((message, order) => ({ messageId: message.id, order,
         explorerId: facts.explorerId, sessionId: ids.conversationId,
         role: message.role === "explorer" ? "explorer" : "solmind_virtual_guide", content: message.body })),
@@ -494,6 +542,8 @@ type GovernedConversationContextBuilderInput = {
   methodologySource: EffectiveMethodologySource;
   // Memory step 2: the token counter for the recognition labels, passed on to the assembling builder.
   fitMemoryLabels?: ExplorerMemoryLabelFitter;
+  // Message times (item 2): this server's clock, passed on to the assembling builder. Supplied only by tests.
+  now?: () => number;
 };
 function createGovernedConversationContextBuilder(input: GovernedConversationContextBuilderInput,
   authorizationContract: "AV2" | "AV3",
@@ -527,6 +577,7 @@ function createGovernedConversationContextBuilder(input: GovernedConversationCon
           methodologyContext: { version: `methodology:${selected.versionId}`, text: selected.contentMarkdown },
         },
         ...(input.fitMemoryLabels === undefined ? {} : { fitMemoryLabels: input.fitMemoryLabels }),
+        ...(input.now === undefined ? {} : { now: input.now }),
       }, authorizationContract);
       const context = await build(turn);
       // S03C has just reread authority/history. Re-resolve methodology before

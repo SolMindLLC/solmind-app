@@ -21,11 +21,17 @@ import {
 import {
   EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION,
   EXPLORER_COMPASS_CONTEXT_VERSION,
+  EXPLORER_COMPASS_TIME_CONTEXT_CONTRACT_VERSION,
+  EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION,
+  EXPLORER_MEMORY_TIME_CONTEXT_CONTRACT_VERSION,
+  EXPLORER_TIME_CONTEXT_RETURN_SECONDS,
+  EXPLORER_TIME_CONTEXT_VERSION,
   EXPLORER_ONBOARDING_CONTINUITY_FIELDS,
   EXPLORER_SAFE_CONTEXT_ERROR_CODES,
   EXPLORER_SAFE_CONTEXT_LIMITS,
   ExplorerSafeContextValidationError,
   assembleExplorerSafeContext,
+  explorerBackAfterThirtyMinutes,
 } from "../explorerSafeContext";
 
 const IDS = {
@@ -899,8 +905,20 @@ function compassSection(): Record<string, unknown> {
     drafts: [], offers: [], reachedOfferedWaypointIds: [], immediateMessageIsReplyChoice: false,
   };
 }
+// Message times (item 2): an ordinary reply's context always carries the time section beside the Compass section.
+// validInput() has one earlier message (order 0), so the section has one entry.
+function timeSection(): Record<string, unknown> {
+  return { version: "explorer-time-context.v1", messages: [{ order: 0, sentAt: "2026-12-02T21:26:54Z" }],
+    immediate: { sentAt: "2026-12-02T21:40:00Z" }, backAfterThirtyMinutes: false, setDown: [] };
+}
 function compassInput(): Record<string, unknown> {
-  return { ...validInput(), contractVersion: EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION, compassContext: compassSection() };
+  return { ...validInput(), contractVersion: EXPLORER_COMPASS_TIME_CONTEXT_CONTRACT_VERSION, compassContext: compassSection(),
+    timeContext: timeSection() };
+}
+function withTime(change: (section: Record<string, unknown>) => void): Record<string, unknown> {
+  const input = compassInput();
+  change(input.timeContext as Record<string, unknown>);
+  return input;
 }
 function withCompass(change: (section: Record<string, unknown>) => void): Record<string, unknown> {
   const input = compassInput();
@@ -958,7 +976,7 @@ describe("Chat step slice S3 saved Compass and Waypoint section", () => {
     const result = assembleExplorerSafeContext(compassInput());
     expect(Object.keys(result.context)).toEqual([
       "contractVersion", "aiRole", "actorRoleContext", "globalPolicy", "roleBehavior", "crisisBehavior",
-      "methodologyContext", "sessionContext", "approvedContinuity", "compassContext",
+      "methodologyContext", "sessionContext", "approvedContinuity", "compassContext", "timeContext",
       "currentSessionMessages", "immediateExplorerMessage", "outputRequirements",
     ]);
     const section = JSON.stringify(result.context.compassContext);
@@ -976,7 +994,7 @@ describe("Chat step slice S3 saved Compass and Waypoint section", () => {
       '"meaning":"It clears my head","arrivalSignal":"Three walks in a week","stage":"reached","reachedEvidence":"Four walks"}],' +
       '"drafts":[],"offers":[],"reachedOfferedWaypointIds":[],"immediateMessageIsReplyChoice":false}',
     );
-    expect(result.serialized).toContain(`"approvedContinuity":${JSON.stringify(result.context.approvedContinuity)},"compassContext":${section},"currentSessionMessages":`);
+    expect(result.serialized).toContain(`"approvedContinuity":${JSON.stringify(result.context.approvedContinuity)},"compassContext":${section},"timeContext":${JSON.stringify(timeSection())},"currentSessionMessages":`);
     expect(Object.isFrozen(result.context.compassContext?.points[0])).toBe(true);
   });
 
@@ -1150,14 +1168,14 @@ describe("automatic Compass policy boundaries", () => {
   });
 });
 describe("offers build step 2: the role text's own limit", () => {
-  it("accepts 25000 and refuses 25001 characters for roleBehavior, by the constant and by the figure", () => {
-    expect(EXPLORER_SAFE_CONTEXT_LIMITS.roleBehaviorTextCharacters).toBe(25000);
+  it("accepts 27000 and refuses 27001 characters for roleBehavior, by the constant and by the figure", () => {
+    expect(EXPLORER_SAFE_CONTEXT_LIMITS.roleBehaviorTextCharacters).toBe(27000);
     expect(EXPLORER_SAFE_CONTEXT_LIMITS.policyTextCharacters).toBe(20000);
     expect(EXPLORER_SAFE_CONTEXT_LIMITS.methodologyTextCharacters).toBe(24000);
     const input = validInput();
-    input.roleBehavior = { version: "test.v1", text: "x".repeat(25000) };
-    expect(assembleExplorerSafeContext(input).serialized).toContain("x".repeat(25000));
-    input.roleBehavior = { version: "test.v1", text: "x".repeat(25001) };
+    input.roleBehavior = { version: "test.v1", text: "x".repeat(27000) };
+    expect(assembleExplorerSafeContext(input).serialized).toContain("x".repeat(27000));
+    input.roleBehavior = { version: "test.v1", text: "x".repeat(27001) };
     expectCode(input, "explorer_context_text_limit_exceeded");
   });
   it("keeps the role figure out of the policy and crisis texts in the ordinary (section) envelope too", () => {
@@ -1167,7 +1185,7 @@ describe("offers build step 2: the role text's own limit", () => {
       expectCode(input, "explorer_context_text_limit_exceeded");
     }
     const role = compassInput();
-    role.roleBehavior = { version: "test.v1", text: "x".repeat(25000) };
+    role.roleBehavior = { version: "test.v1", text: "x".repeat(27000) };
     expect(() => assembleExplorerSafeContext(role)).not.toThrow();
   });
 });
@@ -1261,5 +1279,125 @@ describe("offers build step 2: saved offers in the v9 section", () => {
     const result = assembleExplorerSafeContext({ ...validInput(), contractVersion: "wi007-v0.1+onboarding-fields-v2" });
     expect(result.serialized).not.toContain("offers");
     expect(result.serialized).not.toContain("reachedOfferedWaypointIds");
+  });
+});
+
+// Message times (item 2, Paul's answers of 2026-12-14 to his test of 2026-12-02).
+describe("message times: the time section of an ordinary reply's context", () => {
+  it("pins the section version, the two contract versions and the thirty-minute figure", () => {
+    expect(EXPLORER_TIME_CONTEXT_VERSION).toBe("explorer-time-context.v1");
+    expect(EXPLORER_COMPASS_TIME_CONTEXT_CONTRACT_VERSION).toBe("wi007-v0.1+onboarding-fields-v2+compass-v9+time-v1");
+    expect(EXPLORER_MEMORY_TIME_CONTEXT_CONTRACT_VERSION).toBe("wi007-v0.1+onboarding-fields-v2+compass-v9+memory-v1+time-v1");
+    expect(EXPLORER_MEMORY_TIME_CONTEXT_CONTRACT_VERSION.length).toBeLessThanOrEqual(EXPLORER_SAFE_CONTEXT_LIMITS.versionLabelCharacters);
+    expect(EXPLORER_TIME_CONTEXT_RETURN_SECONDS).toBe(1800);
+  });
+  it("serializes the section directly after the Compass section, in the fixed key order, frozen", () => {
+    const shuffled = compassInput();
+    shuffled.timeContext = { setDown: [], backAfterThirtyMinutes: false, immediate: { sentAt: "2026-12-02T21:40:00Z" },
+      messages: [{ sentAt: "2026-12-02T21:26:54Z", order: 0 }], version: "explorer-time-context.v1" };
+    const result = assembleExplorerSafeContext(shuffled);
+    expect(JSON.stringify(result.context.timeContext)).toBe(
+      '{"version":"explorer-time-context.v1","messages":[{"order":0,"sentAt":"2026-12-02T21:26:54Z"}],' +
+      '"immediate":{"sentAt":"2026-12-02T21:40:00Z"},"backAfterThirtyMinutes":false,"setDown":[]}');
+    expect(result.serialized).toContain('"immediateMessageIsReplyChoice":false},"timeContext":{"version":"explorer-time-context.v1"');
+    expect(result.serialized).toContain('"setDown":[]},"currentSessionMessages":[');
+    expect(Object.isFrozen(result.context.timeContext)).toBe(true);
+    expect(Object.isFrozen(result.context.timeContext?.messages[0])).toBe(true);
+  });
+  it("requires the section under the two new versions and refuses it under every other", () => {
+    const missing = compassInput(); delete missing.timeContext;
+    expectCode(missing, "explorer_context_invalid_envelope");
+    // The base version (classification-only requests, AV2) never carries it.
+    expectCode({ ...validInput(), contractVersion: "wi007-v0.1+onboarding-fields-v2", timeContext: timeSection() }, "explorer_context_invalid_envelope");
+    expectCode({ ...validInput(), timeContext: timeSection() }, "explorer_context_invalid_envelope");
+    // Without the Compass section the new version is refused too.
+    const noCompass = compassInput(); delete noCompass.compassContext;
+    expectCode(noCompass, "explorer_context_invalid_envelope");
+    // The memory version with times needs the memory section.
+    expectCode({ ...compassInput(), contractVersion: EXPLORER_MEMORY_TIME_CONTEXT_CONTRACT_VERSION }, "explorer_context_invalid_envelope");
+  });
+  it.each([EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION, EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION,
+    "wi007-v0.1+onboarding-fields-v2+compass-v9+time-v2", "wi007-v0.1+onboarding-fields-v2+compass-v9+memory-v1+time-v2",
+    "wi007-v0.1+onboarding-fields-v2+compass-v9+time-v1+memory-v1"])("refuses the older or unknown ordinary-reply version %s", version => {
+    expect(EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION).toBe("wi007-v0.1+onboarding-fields-v2+compass-v9");
+    expect(EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION).toBe("wi007-v0.1+onboarding-fields-v2+compass-v9+memory-v1");
+    const withSection: Record<string, unknown> = { ...compassInput(), contractVersion: version };
+    expectCode(withSection, "explorer_context_invalid_envelope");
+    delete withSection.timeContext;
+    expectCode(withSection, "explorer_context_invalid_envelope");
+    delete withSection.compassContext;
+    expectCode(withSection, "explorer_context_invalid_envelope");
+  });
+  it.each<[string, (section: Record<string, unknown>) => void, string]>([
+    ["an extra key", section => { section.timeZone = "America/Chicago"; }, "explorer_context_unknown_key"],
+    ["an offset key", section => { section.utcOffsetMinutes = -360; }, "explorer_context_unknown_key"],
+    ["a missing version", section => { delete section.version; }, "explorer_context_missing_required_layer"],
+    ["a missing messages list", section => { delete section.messages; }, "explorer_context_missing_required_layer"],
+    ["a missing immediate time", section => { delete section.immediate; }, "explorer_context_missing_required_layer"],
+    ["a missing flag", section => { delete section.backAfterThirtyMinutes; }, "explorer_context_missing_required_layer"],
+    ["a missing set-down list", section => { delete section.setDown; }, "explorer_context_missing_required_layer"],
+    ["another version", section => { section.version = "explorer-time-context.v2"; }, "explorer_context_invalid_envelope"],
+    ["an extra key on a message entry", section => { (section.messages as Record<string, unknown>[])[0].localTime = "15:26"; }, "explorer_context_unknown_key"],
+    ["a message entry without its time", section => { delete (section.messages as Record<string, unknown>[])[0].sentAt; }, "explorer_context_missing_required_layer"],
+    ["an extra key on the immediate time", section => { (section.immediate as Record<string, unknown>).order = 1; }, "explorer_context_unknown_key"],
+    ["an immediate entry without its time", section => { section.immediate = {}; }, "explorer_context_missing_required_layer"],
+    ["an immediate time that is not an object", section => { section.immediate = "2026-12-02T21:40:00Z"; }, "explorer_context_invalid_envelope"],
+    ["messages that are not a list", section => { section.messages = {}; }, "explorer_context_invalid_envelope"],
+    ["a set-down list that is not a list", section => { section.setDown = null; }, "explorer_context_invalid_envelope"],
+  ])("refuses %s", (_name, change, code) => {
+    expectCode(withTime(change), code);
+  });
+  it("refuses a wrong count or order of message entries", () => {
+    expectCode(withTime(section => { section.messages = []; }), "explorer_context_invalid_envelope");
+    expectCode(withTime(section => { section.messages = [{ order: 0, sentAt: "2026-12-02T21:26:54Z" }, { order: 1, sentAt: "2026-12-02T21:27:00Z" }]; }),
+      "explorer_context_invalid_envelope");
+    expectCode(withTime(section => { section.messages = [{ order: 1, sentAt: "2026-12-02T21:26:54Z" }]; }), "explorer_context_invalid_envelope");
+    expectCode(withTime(section => { section.messages = [{ order: "0", sentAt: "2026-12-02T21:26:54Z" }]; }), "explorer_context_invalid_envelope");
+    // Two earlier messages: the entries must follow the messages' order, not the order they were supplied in.
+    const two = compassInput();
+    const first = (two.currentSessionMessages as Record<string, unknown>[])[0];
+    two.currentSessionMessages = [first, { ...first, messageId: "99999999-9999-4999-8999-99999999999a", order: 1, content: "Second." }];
+    two.timeContext = { ...timeSection(), messages: [{ order: 0, sentAt: "2026-12-02T21:26:54Z" }, { order: 1, sentAt: "2026-12-02T21:27:10Z" }] };
+    expect(assembleExplorerSafeContext(two).context.timeContext?.messages).toHaveLength(2);
+    two.timeContext = { ...timeSection(), messages: [{ order: 1, sentAt: "2026-12-02T21:27:10Z" }, { order: 0, sentAt: "2026-12-02T21:26:54Z" }] };
+    expectCode(two, "explorer_context_invalid_envelope");
+  });
+  it.each(["2026-12-02T21:26:54.000Z", "2026-12-02T21:26:54+00:00", "2026-12-02 21:26:54Z", "2026-12-02T21:26Z", "2026-12-02T21:26:54",
+    "2026-13-02T21:26:54Z", "2026-02-30T21:26:54Z", "2026-12-02T24:00:00Z", "2026-12-02T21:60:00Z", "2026-12-02T21:26:60Z",
+    "", " 2026-12-02T21:26:54Z", 1764710814, null])("refuses the malformed or impossible time %j", value => {
+    expectCode(withTime(section => { (section.messages as Record<string, unknown>[])[0].sentAt = value; }), "explorer_context_invalid_envelope");
+    expectCode(withTime(section => { (section.immediate as Record<string, unknown>).sentAt = value; }), "explorer_context_invalid_envelope");
+  });
+  it("refuses a thirty-minute flag that disagrees with the section's own times", () => {
+    // 29 minutes 59 seconds: no. 30 minutes exactly: yes.
+    const before = withTime(section => { section.immediate = { sentAt: "2026-12-02T21:56:53Z" }; });
+    expect(assembleExplorerSafeContext(before).context.timeContext?.backAfterThirtyMinutes).toBe(false);
+    expectCode(withTime(section => { section.immediate = { sentAt: "2026-12-02T21:56:53Z" }; section.backAfterThirtyMinutes = true; }),
+      "explorer_context_invalid_envelope");
+    expectCode(withTime(section => { section.immediate = { sentAt: "2026-12-02T21:56:54Z" }; }), "explorer_context_invalid_envelope");
+    const after = withTime(section => { section.immediate = { sentAt: "2026-12-02T21:56:54Z" }; section.backAfterThirtyMinutes = true; });
+    expect(assembleExplorerSafeContext(after).context.timeContext?.backAfterThirtyMinutes).toBe(true);
+    expectCode(withTime(section => { section.backAfterThirtyMinutes = "false"; }), "explorer_context_invalid_envelope");
+    expectCode(withTime(section => { section.backAfterThirtyMinutes = null; }), "explorer_context_invalid_envelope");
+    // No earlier message: always no.
+    const none = compassInput(); none.currentSessionMessages = [];
+    none.timeContext = { ...timeSection(), messages: [] };
+    expect(assembleExplorerSafeContext(none).context.timeContext?.backAfterThirtyMinutes).toBe(false);
+    none.timeContext = { ...timeSection(), messages: [], backAfterThirtyMinutes: true };
+    expectCode(none, "explorer_context_invalid_envelope");
+  });
+  it("works the flag out across midnight, a month end and a year end", () => {
+    expect(explorerBackAfterThirtyMinutes("2026-12-02T23:45:00Z", "2026-12-03T00:14:59Z")).toBe(false);
+    expect(explorerBackAfterThirtyMinutes("2026-12-02T23:45:00Z", "2026-12-03T00:15:00Z")).toBe(true);
+    expect(explorerBackAfterThirtyMinutes("2027-02-28T23:50:00Z", "2027-03-01T00:20:00Z")).toBe(true);
+    expect(explorerBackAfterThirtyMinutes("2026-12-31T23:59:59Z", "2027-01-01T00:29:58Z")).toBe(false);
+    expect(explorerBackAfterThirtyMinutes(null, "2027-01-01T00:29:58Z")).toBe(false);
+    // An immediate time before the last message (clocks that differ) is simply "no".
+    expect(explorerBackAfterThirtyMinutes("2026-12-02T21:26:54Z", "2026-12-02T21:26:50Z")).toBe(false);
+    expect(() => explorerBackAfterThirtyMinutes("2026-12-02T21:26:54Z", "soon")).toThrow(ExplorerSafeContextValidationError);
+    expect(() => explorerBackAfterThirtyMinutes("yesterday", "2026-12-02T21:26:54Z")).toThrow(ExplorerSafeContextValidationError);
+  });
+  it("refuses any set-down entry when there is no memory section", () => {
+    expectCode(withTime(section => { section.setDown = [{ stopRef: "s1", earlierDay: null }]; }), "explorer_context_invalid_envelope");
   });
 });

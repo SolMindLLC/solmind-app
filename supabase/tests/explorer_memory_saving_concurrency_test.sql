@@ -328,8 +328,28 @@ begin
     union all select (s->>'id')::uuid from jsonb_array_elements(v->'stops') s
     union all select (v->'question'->>'id')::uuid where jsonb_typeof(v->'question')='object') y);
 end $$;
-create function pg_temp.context_value(msg uuid,body text,classification_only boolean default false) returns jsonb language sql stable as $$
-  select pg_temp.mem(pg_temp.context_value_plain(msg,body,classification_only))
+-- Message times (item 2, 2026-12-14): an ordinary reply's context also carries the time section and the
+-- contract version that goes with it. The section is rebuilt here from the saved rows, as the inspector
+-- rebuilds it. The time of the immediate message is this transaction's start, cut to the second, and in a
+-- test that runs longer than eight minutes the clock less eight minutes (the inspector accepts 120 seconds
+-- ahead of and 600 seconds behind its own clock). tz_offset is the offset given to the prepare step.
+create function pg_temp.tim(ctx jsonb,tz_offset integer default null) returns jsonb language plpgsql stable as $$
+declare v jsonb;
+begin
+  if not ctx ? 'compassContext' then return ctx; end if;
+  select ai.solmind_memory_evidence_v1(st.actor_user_account_id,st.conversation_id) into v
+    from ai.explorer_conversation_state st
+    where st.conversation_id=(ctx->'sessionContext'->>'sessionId')::uuid;
+  return ctx||jsonb_build_object('contractVersion',case when ctx->>'contractVersion' like '%+time-v1'
+      then ctx->>'contractVersion' else (ctx->>'contractVersion')||'+time-v1' end,
+    'timeContext',ai.solmind_time_context_v1(v,ctx->'currentSessionMessages',
+      to_char(greatest(now(),clock_timestamp()-interval '480 seconds') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+      tz_offset));
+end $$;
+-- (Message times: tz_offset is the offset given to the prepare step; this fixture's default is -360, as
+-- prepare_private's is, and the fixture's direct inspector call passes the same -360.)
+create function pg_temp.context_value(msg uuid,body text,classification_only boolean default false,tz_offset integer default -360) returns jsonb language sql stable as $$
+  select pg_temp.tim(pg_temp.mem(pg_temp.context_value_plain(msg,body,classification_only)),tz_offset)
 $$;
 create temp table lifecycle_intent (
   slot integer primary key,revision integer,body text,serialization text,source_ids uuid[],authority text,
@@ -359,7 +379,7 @@ begin
     e:=methodology.resolve_effective(pg_temp.gid(1000),pg_temp.gid(23));
     classification_only:=policy->>'restrictedLevel' is not null or (policy->>'adultReflectionStopped')::boolean
       or lvl>=3 or minor_flag;
-    c:=pg_temp.compact(pg_temp.context_value(msg,b,classification_only));
+    c:=pg_temp.compact(pg_temp.context_value(msg,b,classification_only,tz_offset));
     select array_agg(distinct id order by id) into src from (
       select unnest(array[pg_temp.ik(),msg,pg_temp.gid(1001)]) id union all
       select m.ai_interaction_message_id from (select * from ai.ai_interaction_message
@@ -594,10 +614,22 @@ begin
     b,pg_temp.compact(coalesce(ctx,pg_temp.context_value(msg,b,false))),coalesce(ids,src),a->>'authorizationVersion',(policy->>'version')::bigint,
     'classification_and_reply',0,false,e->>'contentSha256',e->>'methodologyAuthorizationVersion');
 end $$;
-create function pg_temp.evidence() returns jsonb language sql as $$
+-- Message times: each stop of the read's evidence also carries setDownLocalDate (a date for a "not now"
+-- stop, null for every other kind). This fixture's comparisons are about the other fields, so evidence()
+-- leaves that key out; evidence_dated() is the read's evidence as it is.
+-- supabase/tests/explorer_message_times_test.sql checks the key itself.
+create function pg_temp.evidence_dated() returns jsonb language sql as $$
   select r.authority_context->'memoryEvidence' from public.solmind_read_explorer_conversation_v3(
     pg_temp.ac(),pg_temp.ap(),pg_temp.cv()) r
 $$;
+create function pg_temp.evidence() returns jsonb language plpgsql as $$
+declare v jsonb:=pg_temp.evidence_dated();
+begin
+  if v is null or jsonb_typeof(v) is distinct from 'object' or jsonb_typeof(v->'stops') is distinct from 'array'
+    then return v; end if;
+  return jsonb_set(v,'{stops}',coalesce((select jsonb_agg(s.value-'setDownLocalDate' order by s.ord)
+    from jsonb_array_elements(v->'stops') with ordinality s(value,ord)),'[]'::jsonb));
+end $$;
 create function pg_temp.usable(point uuid) returns boolean language sql stable as $$
   select ai.solmind_memory_point_usable_v1(point)
 $$;
@@ -621,7 +653,7 @@ begin
     union all select x from unnest(pg_temp.compass_source_ids()) x where with_compass
     union all select x from unnest(pg_temp.mem_ids(pg_temp.cv())) x where with_memory) s;
   return (select i.outcome from ai.solmind_inspect_explorer_context_v3(pg_temp.ac(),pg_temp.ap(),pg_temp.pf(),
-    pg_temp.rl(),pg_temp.cv(),pg_temp.compact(ctx),ids,false) i);
+    pg_temp.rl(),pg_temp.cv(),pg_temp.compact(ctx),ids,false,-360) i);
 end $$;
 create function pg_temp.with_stops(ctx jsonb,stops jsonb) returns jsonb language sql immutable as $$
   select jsonb_set(ctx,'{memoryContext,stops}',stops)

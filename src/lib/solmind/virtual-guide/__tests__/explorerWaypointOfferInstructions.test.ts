@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EXPLORER_SAFE_CONTEXT_LIMITS } from "../../context/explorerSafeContext";
 import { getExplorerPrivateConfigurationCandidate } from "../explorerPrivateConfiguration";
-import { EXPLORER_MEMORY_INSTRUCTIONS, explorerSafetyHttpInstructions } from "../openAiLunaExplorerSafetyTransport";
+import { EXPLORER_MEMORY_INSTRUCTIONS, EXPLORER_MEMORY_NOT_NOW_INSTRUCTION, EXPLORER_TIME_INSTRUCTIONS, explorerSafetyHttpInstructions } from "../openAiLunaExplorerSafetyTransport";
 
 // Memory step 2 (2026-11-17) added the memory part to N2, N3, N4, N8 and N9 (N4 also carries Paul's approved clause
 // "or in memory notes as the memory sentences allow"); Paul approved those additions in exact words on 2026-11-18.
@@ -29,7 +29,8 @@ const APPROVED = {
   N9Request: "compass, waypointSuggestion, waypointResponse, waypointOffer, waypointOfferResponse, choices and memory are only proposals for the authorized application flow.",
   N9Policy: "The optional compass attention, compass topics, waypointSuggestion, waypointResponse, waypointOffer, waypointOfferResponse and choices fields only propose bounded data for that flow.",
   N10: "confirming a Waypoint still requires the Explorer's own reply button or clear typed answer in waypointResponse; in an ordinary reply, marking a Waypoint Reached, changing it or taking it up again through an offer likewise requires the Explorer's own button or clear typed answer in waypointOfferResponse; and sharing requires their explicit choice in the application.",
-  N11: "When supplied state shows a Waypoint was changed or taken up again and the Explorer says \"That's right\", acknowledge it briefly and continue from what matters to them.",
+  // N11 in the wording of 2026-12-14 (Paul approved "the same change" as in the confirmation sentence).
+  N11: "When supplied state shows a Waypoint was changed or taken up again and the Explorer says \"That's right\", acknowledge it briefly in your own words, without opening with or repeating their \"That's right\", and continue from what matters to them.",
   N12: "When the Explorer wants to change or take up again a Waypoint that is not in compassContext.waypoints, such as one from an earlier conversation, send no waypointOffer; you may instead offer a separate new Waypoint through waypointSuggestion under the existing formation and five-Waypoint rules, saying in the reply that it would be a new Waypoint in this conversation and that the earlier one stays as it was.",
   N13: "In an ordinary reply below classification level 2 in an unrestricted conversation, you may propose one waypointOffer to mark a Waypoint of this conversation Reached, to change its wording or to take it up again, only as the offer rules in the instructions sent with this request allow; never ask the offer in the reply text, never send it together with waypointSuggestion, and never claim that an offer was shown, saved or applied; the application may drop it.",
 } as const;
@@ -82,11 +83,11 @@ describe("approved Waypoint offer instructions, Option A", () => {
     // Memory step 2: the memory sentences (round 8: four, M4 a proposed draft) follow N7, before the needle-move sentence.
     expect(texts().ordinary).toContain([before, ...OFFER_ORDER.map(label => APPROVED[label]),
       EXPLORER_MEMORY_INSTRUCTIONS.M1, EXPLORER_MEMORY_INSTRUCTIONS.M2, EXPLORER_MEMORY_INSTRUCTIONS.M3,
-      EXPLORER_MEMORY_INSTRUCTIONS.M4, after].join(" "));
+      EXPLORER_MEMORY_INSTRUCTIONS.M4, EXPLORER_MEMORY_NOT_NOW_INSTRUCTION, EXPLORER_TIME_INSTRUCTIONS.T1, after].join(" "));
   });
 
   it("places N11 directly after the existing confirmation acknowledgment", () => {
-    const before = "When supplied state shows a Waypoint is confirmed and the Explorer says \"That's right\", acknowledge it briefly and continue from what matters to them.";
+    const before = "When supplied state shows a Waypoint is confirmed and the Explorer says \"That's right\", acknowledge it briefly in your own words, without opening with or repeating their \"That's right\", and continue from what matters to them.";
     const after = "When the Explorer describes a place they want to reach, you may suggest one Waypoint draft in waypointSuggestion, with a title of about six words, where they are heading, why it matters, and what Reached would look like, in their own terms.";
     expect(texts().ordinary).toContain([before, APPROVED.N11, after].join(" "));
   });
@@ -160,7 +161,7 @@ describe("approved Waypoint offer instructions, Option A", () => {
       expect(text).not.toContain(APPROVED.N10);
       expect(text).not.toContain(APPROVED.N13);
     }
-    expect(EXPLORER_SAFE_CONTEXT_LIMITS.roleBehaviorTextCharacters).toBe(25_000);
+    expect(EXPLORER_SAFE_CONTEXT_LIMITS.roleBehaviorTextCharacters).toBe(27_000);
     expect(role.length).toBeLessThanOrEqual(EXPLORER_SAFE_CONTEXT_LIMITS.roleBehaviorTextCharacters);
   });
 

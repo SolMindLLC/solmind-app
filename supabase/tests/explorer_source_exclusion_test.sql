@@ -3,7 +3,7 @@
 -- owned isolated database. No shared data, Auth login, provider, real user,
 -- operational maintenance interval, concurrency or paging claim is made here.
 begin;
-select plan(158);
+select plan(161);
 
 create function pg_temp.xid(n integer) returns uuid language sql immutable as $$
   select ('f5120000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid
@@ -99,9 +99,27 @@ create function pg_temp.compass() returns jsonb language sql stable as $$
         order by case when h.lifecycle_status='chosen' and h.released_at is null then 0 else 1 end,h.created_at desc,h.waypoint_id limit 20) w),'[]'::jsonb),
     'drafts','[]'::jsonb)
 $$;
+-- Message times (item 2, 2026-12-14): an ordinary reply's context also carries the time section and the
+-- contract version that goes with it. The section is rebuilt here from the saved rows, as the inspector
+-- rebuilds it. The time of the immediate message is this transaction's start, cut to the second, and in a
+-- test that runs longer than eight minutes the clock less eight minutes (the inspector accepts 120 seconds
+-- ahead of and 600 seconds behind its own clock). tz_offset is the offset given to the prepare step.
+create function pg_temp.tim(ctx jsonb,tz_offset integer default null) returns jsonb language plpgsql stable as $$
+declare v jsonb;
+begin
+  if not ctx ? 'compassContext' then return ctx; end if;
+  select ai.solmind_memory_evidence_v1(st.actor_user_account_id,st.conversation_id) into v
+    from ai.explorer_conversation_state st
+    where st.conversation_id=(ctx->'sessionContext'->>'sessionId')::uuid;
+  return ctx||jsonb_build_object('contractVersion',case when ctx->>'contractVersion' like '%+time-v1'
+      then ctx->>'contractVersion' else (ctx->>'contractVersion')||'+time-v1' end,
+    'timeContext',ai.solmind_time_context_v1(v,ctx->'currentSessionMessages',
+      to_char(greatest(now(),clock_timestamp()-interval '480 seconds') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+      tz_offset));
+end $$;
 create function pg_temp.context(body text default 'Synthetic ordinary immediate text',classification_only boolean default false)
 returns jsonb language sql stable as $$
-  select jsonb_build_object('contractVersion',case when classification_only then 'wi007-v0.1+onboarding-fields-v2'
+  select pg_temp.tim(jsonb_build_object('contractVersion',case when classification_only then 'wi007-v0.1+onboarding-fields-v2'
     else 'wi007-v0.1+onboarding-fields-v2+compass-v9' end,'aiRole','solmind_virtual_guide','actorRoleContext','explorer',
     'globalPolicy',jsonb_build_object('version','synthetic-global.v1','text','Synthetic global behavior rules.'),
     'roleBehavior',jsonb_build_object('version','synthetic-role.v1','text','Synthetic role behavior rules.'),
@@ -122,7 +140,7 @@ returns jsonb language sql stable as $$
     'immediateExplorerMessage',jsonb_build_object('messageId',pg_temp.xid(61),'explorerId',pg_temp.xid(24),
       'sessionId',pg_temp.xid(51),'role','explorer','content',ai.solmind_exclusion_normalize_v3(body)),
     'outputRequirements',jsonb_build_object('format','plain_text','includeCitations',false,'allowMarkdown',false))
-    || case when classification_only then '{}'::jsonb else jsonb_build_object('compassContext',pg_temp.compass()) end
+    || case when classification_only then '{}'::jsonb else jsonb_build_object('compassContext',pg_temp.compass()) end)
 $$;
 create function pg_temp.source_ids(classification_only boolean default false) returns uuid[] language sql stable as $$
   select array_agg(distinct id order by id) from (
@@ -187,8 +205,14 @@ insert into ai.explorer_conversation_state(conversation_id,actor_user_account_id
 select is((select outcome from pg_temp.inspect()),'clear','real owned empty conversation and exact submitted sources inspect clear');
 select ok((select excluded_entity_type is null and excluded_entity_id is null from pg_temp.inspect()),'clear carries no private references');
 select is((select outcome from pg_temp.inspect_json(pg_temp.context()||'{"unknown":true}'::jsonb)),'unavailable','extra input envelope field is unavailable');
-select is((select outcome from pg_temp.inspect_json((pg_temp.context()-'compassContext')||'{"contractVersion":"wi007-v0.1+onboarding-fields-v2"}'::jsonb)),
+select is((select outcome from pg_temp.inspect_json((pg_temp.context()-'compassContext'-'timeContext')||'{"contractVersion":"wi007-v0.1+onboarding-fields-v2"}'::jsonb)),
   'unavailable','ordinary mode rejects the reduced twelve-key classification-only envelope');
+select is((select outcome from pg_temp.inspect_json(pg_temp.context()-'timeContext')),
+  'unavailable','message times: an ordinary reply''s context without the time section is unavailable');
+select is((select outcome from pg_temp.inspect_json((pg_temp.context()-'timeContext')||'{"contractVersion":"wi007-v0.1+onboarding-fields-v2+compass-v9"}'::jsonb)),
+  'unavailable','message times: the ordinary-reply version from before the time section is refused without the section');
+select is((select outcome from pg_temp.inspect_json(pg_temp.context()||'{"contractVersion":"wi007-v0.1+onboarding-fields-v2+compass-v9"}'::jsonb)),
+  'unavailable','message times: and with it');
 select is((select outcome from pg_temp.inspect_json(pg_temp.context()-'compassContext')),
   'unavailable','S3: the new contract version requires the Compass and Waypoint section');
 select is((select outcome from pg_temp.inspect_json(pg_temp.context()||'{"contractVersion":"wi007-v0.1+onboarding-fields-v2"}'::jsonb)),
@@ -473,7 +497,7 @@ begin
   begin
     full_context:=pg_temp.context();
     reduced:=pg_temp.context(classification_only=>true);
-    if reduced is distinct from ((full_context-'compassContext')
+    if reduced is distinct from ((full_context-'compassContext'-'timeContext')
       || jsonb_build_object('contractVersion','wi007-v0.1+onboarding-fields-v2'))
       or cardinality(pg_temp.source_ids(true))<>4
       or jsonb_array_length(full_context->'compassContext'->'points')<>3
@@ -484,11 +508,19 @@ begin
       then raise exception 'classification_reduced_refused'; end if;
     if (select outcome from pg_temp.inspect_json(full_context)) is distinct from 'unavailable'
       or (select outcome from pg_temp.inspect_json(reduced||jsonb_build_object(
-        'contractVersion','wi007-v0.1+onboarding-fields-v2+compass-v9'),true)) is distinct from 'unavailable'
+        'contractVersion','wi007-v0.1+onboarding-fields-v2+compass-v9+time-v1'),true)) is distinct from 'unavailable'
       or (select outcome from pg_temp.inspect_json(full_context||jsonb_build_object(
         'contractVersion','wi007-v0.1+onboarding-fields-v2'))) is distinct from 'unavailable'
       or (select outcome from pg_temp.inspect_json(reduced||'{"compassContext":null}'::jsonb,true)) is distinct from 'unavailable'
       then raise exception 'classification_wrong_envelope_accepted'; end if;
+    -- Message times: a classification-only context that carries the time section is refused, with the
+    -- reduced version and with the ordinary one.
+    if (select outcome from pg_temp.inspect_json(reduced||jsonb_build_object('timeContext',full_context->'timeContext'),true))
+        is distinct from 'unavailable'
+      or (select outcome from pg_temp.inspect_json(reduced||jsonb_build_object('timeContext',full_context->'timeContext',
+        'contractVersion',full_context->'contractVersion'),true)) is distinct from 'unavailable'
+      or jsonb_typeof(full_context->'timeContext') is distinct from 'object' or reduced ? 'timeContext'
+      then raise exception 'classification_time_section_accepted'; end if;
     foreach stray in array array[pg_temp.xid(401),pg_temp.xid(402),pg_temp.xid(404),
       pg_temp.xid(421),pg_temp.xid(422),pg_temp.xid(423),pg_temp.xid(425)] loop
       if (select outcome from pg_temp.inspect_json(reduced,true,array[stray])) is distinct from 'unavailable'
