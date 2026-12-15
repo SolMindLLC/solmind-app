@@ -2,7 +2,8 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { types } from "node:util";
 import { openAiReplyLimitMilliseconds, parseOpenAiModelName } from "./openAiModelConfiguration";
-import { EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION } from "../context/explorerSafeContext";
+import { EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION, EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION,
+  EXPLORER_MEMORY_CONTEXT_VERSION, parseExplorerMemoryEvidence } from "../context/explorerSafeContext";
 import {
   EXPLORER_CONVERSATION_VERSION, EXPLORER_CONVERSATION_LIMITS,
   parseExplorerConversationCommand, parseExplorerConversationResult, isExplorerConversationId,
@@ -15,10 +16,13 @@ import { explorerConversationCommandFingerprint, type ExplorerConversationActor,
 import { parseExplorerPrivateConfigurationCandidate, type ExplorerPrivateConfigurationCandidate } from "./explorerPrivateConfiguration";
 import {
   EXPLORER_SAFETY_REQUEST_VERSION, EXPLORER_SAFETY_REPLY_PROTOCOL, EXPLORER_SAFETY_REPLY_LIMITS, EXPLORER_SEND_TIME_LIMITS,
+  EXPLORER_SAFETY_MEMORY_LABEL_REPLACEMENT,
   explorerSendDeadlineMilliseconds, explorerSafetyUnicodeValid, parseExplorerSafetyReplyRequest,
   type ExplorerSafetyReplyRequest, type ExplorerSafetyClassification, type ExplorerSafetyCompassSuggestion, type ExplorerSafetyCompassResponse,
   type ExplorerSafetyWaypointSuggestion, type ExplorerSafetyWaypointResponse, type ExplorerSafetyCompassTopic,
   type ExplorerSafetyWaypointOffer, type ExplorerSafetyWaypointOfferResponse, type ExplorerSafetyWaypointOfferInvalid,
+  type ExplorerSafetyMemory, type ExplorerSafetyMemoryWhoseWords, type ExplorerSafetyMemoryQuestionKind,
+  type ExplorerSafetyMemoryAnswerValue,
 } from "./explorerSafetyReplyContract";
 import { invokeExplorerSafetyReply, type ExplorerSafetyReplyTransport } from "./explorerSafetyReplyInvocation";
 import type { ExplorerPrivateAssistance } from "../explorerPrivateConversationResponse";
@@ -34,7 +38,9 @@ export function mapExplorerCompassTopics(authorizedContext: string, topics: read
   try {
     const context = JSON.parse(authorizedContext);
     const section = context.compassContext;
-    if (context.contractVersion !== EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION || section?.mode !== "automatic") return null;
+    // Memory step 2: an ordinary reply's context carries the Compass section under either revision.
+    if ((context.contractVersion !== EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION &&
+      context.contractVersion !== EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION) || section?.mode !== "automatic") return null;
     const refs = new Map<string, string>([["now", context.immediateExplorerMessage.messageId]]);
     for (const reference of section.messageRefs.history) {
       const message = context.currentSessionMessages.find((message: { order: number }) => message.order === reference.order);
@@ -50,6 +56,283 @@ export function mapExplorerCompassTopics(authorizedContext: string, topics: read
         supports: Object.freeze(topic.supportRefs.map(ref => Object.freeze({ ref, messageId: refs.get(ref)! }))) })];
     });
     return mapped.length ? Object.freeze(mapped) : null;
+  } catch { return null; }
+}
+
+// Memory step 2 (2026-11-17): the settlement's memory argument, INTERFACE_SPEC section 2. Every id in it was resolved
+// here from the exact authorized context of this Send; it carries no dates, offsets or new ids.
+export type ExplorerPrivateMemorySource = Readonly<{ messageId: string; quote: string | null }>;
+export type ExplorerPrivateMemoryNote = Readonly<{ text: string; whoseWords: ExplorerSafetyMemoryWhoseWords;
+  highlight: boolean; sources: readonly ExplorerPrivateMemorySource[]; compassTopicId: string | null }>;
+export type ExplorerPrivateMemoryChange =
+  | Readonly<{ kind: "correct"; pointId: string; expectedVersion: number; text: string;
+      whoseWords: ExplorerSafetyMemoryWhoseWords; highlight: boolean; sources: readonly ExplorerPrivateMemorySource[] }>
+  | Readonly<{ kind: "retire" | "not_important"; pointId: string; sourceMessageId: string }>
+  | Readonly<{ kind: "dated_note"; pointId: string; text: string; sourceMessageId: string }>
+  | Readonly<{ kind: "non_use"; scope: "material" | "topic"; pointId: string | null; compassTopicId: string | null;
+      label: string; sourceMessageId: string }>
+  | Readonly<{ kind: "non_use_unclear"; pointIds: readonly string[]; label: string; sourceMessageId: string }>
+  | Readonly<{ kind: "not_now"; compassTopicId: string | null; label: string | null; sourceMessageId: string }>
+  // Fix round: the conversation-long stop of questions.
+  | Readonly<{ kind: "stop_questions"; sourceMessageId: string }>
+  // stopIndex: the 0-based position, among the changes of a stop kind, of a stop sent in this same value.
+  | Readonly<{ kind: "asked"; question: ExplorerSafetyMemoryQuestionKind; stopId: string | null; stopIndex: number | null;
+      pointId: string | null }>
+  // Fix round: pointIds and compassTopicId are null unless the answer confirms a clarification; pointIds only with
+  // scope material (null means every candidate of the pending stop), compassTopicId only with scope topic.
+  | Readonly<{ kind: "answer"; questionId: string; value: ExplorerSafetyMemoryAnswerValue;
+      scope: "material" | "topic" | null; label: string | null; pointIds: readonly string[] | null;
+      compassTopicId: string | null; sourceMessageId: string }>;
+export type ExplorerPrivateMemory = Readonly<{ version: "explorer-memory-reply.v1";
+  notes: readonly ExplorerPrivateMemoryNote[]; changes: readonly ExplorerPrivateMemoryChange[] }>;
+const MEMORY_ANSWER_VALUES: Readonly<Record<ExplorerSafetyMemoryQuestionKind, readonly string[]>> = Object.freeze({
+  clarify_non_use: Object.freeze(["confirm", "withdraw"]), remember_again: Object.freeze(["yes", "no"]),
+  importance: Object.freeze(["yes", "no"]), reading: Object.freeze(["agreed", "put_differently", "declined"]),
+});
+// The loose comparison used only to choose which cited message a quote belongs to: spacing and punctuation ignored.
+// It ignores exactly the characters the database ignores when it pins the place (migration
+// 20261118000000_explorer_memory_saving.sql); everything else must match exactly, capitals included, with no
+// Unicode normalisation.
+const MEMORY_QUOTE_IGNORED = /[\u0009-\u000d\u0020-\u002f\u003a-\u0040\u005b-\u0060\u007b-\u007e\u0085\u00a0-\u00bf\u1680\u2000-\u206f\u3000-\u303f\ufeff]/gu;
+function looseMemoryText(value: string): string { return value.replace(MEMORY_QUOTE_IGNORED, ""); }
+// The memory evidence of a read row's authority (null when there is none): what decides whether the memory section
+// is supplied, and where a stop reference finds its id.
+export function explorerMemoryEvidenceOf(authority: unknown): unknown {
+  if (authority === null || typeof authority !== "object" || Array.isArray(authority) || !Object.hasOwn(authority, "memoryEvidence")) return null;
+  return (authority as Record<string, unknown>).memoryEvidence ?? null;
+}
+// The three gates of memory step 2 (INTERFACE_SPEC section 2; brief 3.5), applied here, again in the settlement and
+// again in the database functions. An item that fails its gate, or names anything that was not supplied in the
+// exact authorized context, is dropped silently; the reply and the other items are kept.
+//   The floor (everything): floor is the composition's ordinaryExtras (a saved ordinary reply, delivery interested,
+//     classification_and_reply, policy known, unrestricted, no adults-only stop), and the context of this Send
+//     carried the memory section (so the conversation is enrolled and usable). The Send's time zone and offset are
+//     not part of the floor (round 3): without them stops are still recorded and a note's local date is unknown.
+//   Gate A (the floor only): the Explorer's explicit stops, at every level of an ordinary reply, level 2 included:
+//     non_use, non_use_unclear, not_now, stop_questions, and an answer that confirms a clarification of "don't use
+//     that".
+//   Gate B (the floor and a level below 2): new notes, correct, retire, dated_note, not_important, every other answer.
+//   Gate C (the floor and a level below 2, always): asked, the Virtual Guide's own memory questions.
+// level is the higher of the phrase-check level and the model's level (combineExplorerSafety's currentLevel).
+export function mapExplorerMemory(input: Readonly<{ authorizedContext: string; evidence: unknown;
+  memory: ExplorerSafetyMemory | undefined; floor: boolean; level: number | null;
+  // Round 3: makes a new label safe before it is recorded (the counter's safeExplorerMemoryLabel, supplied as a
+  // capability because this file keeps its closed list of imports). A label is only ever shortened at its start or
+  // replaced; the stop is sent either way. Without the capability, or if it fails, the label is sent as it is.
+  safeLabel?: (label: string) => string }>): ExplorerPrivateMemory | null {
+  const memory = input.memory;
+  const safeLabel = <T extends string | null>(label: T): T => {
+    if (label === null || typeof input.safeLabel !== "function") return label;
+    try {
+      const safe: unknown = input.safeLabel(label);
+      return typeof safe === "string" && safe.length > 0 && safe.length <= EXPLORER_SAFETY_REPLY_LIMITS.memoryLabelCharacters &&
+        safe === safe.trim() && !/[\n\u2028\u2029]/u.test(safe) ? safe as T : label;
+    } catch { return label; }
+  };
+  if (memory === undefined || (memory.notes.length === 0 && memory.events.length === 0)) return null;
+  if (input.floor !== true) return null;
+  const belowLevelTwo = input.level !== null && input.level < 2;
+  // Round 4: when the parser had to leave a stop out of this answer (more than it can pass on), nothing but the
+  // stops and a confirmed clarification is sent: a stop is recorded, or that answer saves nothing else.
+  // Round 8: the same for a part read from a misspelt memory field (its own marker).
+  const nothingElse = memory.stopsOmitted === true || memory.misspeltField === true;
+  const gateB = belowLevelTwo && !nothingElse;
+  const gateC = belowLevelTwo && !nothingElse;
+  try {
+    const context = JSON.parse(input.authorizedContext);
+    const section = context.memoryContext;
+    if (context.contractVersion !== EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION ||
+        section?.version !== EXPLORER_MEMORY_CONTEXT_VERSION) return null;
+    const evidence = parseExplorerMemoryEvidence(input.evidence);
+    if (evidence === null) return null;
+    // Message references, exactly as for Compass topics: "now" and the Explorer messages of the window.
+    type Message = Readonly<{ messageId: string; content: string }>;
+    const messages = new Map<string, Message>([["now", { messageId: context.immediateExplorerMessage.messageId,
+      content: context.immediateExplorerMessage.content }]]);
+    for (const reference of context.compassContext.messageRefs.history) {
+      const message = context.currentSessionMessages.find((candidate: { order: number }) => candidate.order === reference.order);
+      if (!message || message.role !== "explorer" || reference.ref !== "h" + reference.order) return null;
+      messages.set(reference.ref, { messageId: message.messageId, content: message.content });
+    }
+    const nowId = messages.get("now")!.messageId;
+    // Only supplied ids: notes and the question from the memory section, stops by their supplied reference (the id
+    // comes from the read's evidence for that same reference), topics from the Compass section.
+    const noteVersions = new Map<string, number>(section.notes.map((note: { id: string; version: number }) => [note.id, note.version]));
+    // Round 6 (review 629, finding 1): a note shown as a candidate of a pending "don't use that" is supplied too. A
+    // fresh stop may name it, so that the stop holds the note itself and not only a label (withdrawing the older
+    // pending stop must not bring the note back). Only for a stop's target: a change to a note still needs a
+    // listed note with its version.
+    type ShownStop = { ref: string; kind: string; candidates: readonly { id: string }[] | null };
+    const stopTargets = new Set<string>(noteVersions.keys());
+    for (const stop of section.stops as readonly ShownStop[]) {
+      if (stop.kind === "non_use_pending") for (const candidate of stop.candidates ?? []) stopTargets.add(candidate.id);
+    }
+    const stopIds = new Map<string, string>();
+    for (const stop of section.stops as readonly { ref: string }[]) {
+      const known = evidence.stops.find(candidate => candidate.ref === stop.ref);
+      if (known !== undefined) stopIds.set(stop.ref, known.id);
+    }
+    const topicIds = new Set<string>(context.compassContext.topics.map((topic: { id: string }) => topic.id));
+    const question: { id: string; kind: ExplorerSafetyMemoryQuestionKind; stopRef: string | null } | null =
+      section.question !== null && evidence.question !== null && section.question.id === evidence.question.id &&
+      section.question.kind === evidence.question.kind && section.question.stopRef === evidence.question.stopRef
+        ? { id: evidence.question.id, kind: evidence.question.kind, stopRef: evidence.question.stopRef } : null;
+    const sources = (refs: readonly string[], quotes: readonly string[]): readonly ExplorerPrivateMemorySource[] | null => {
+      const cited = refs.map(ref => messages.get(ref));
+      if (cited.length === 0 || cited.some(message => message === undefined)) return null;
+      const mapped = cited.map(message => ({ messageId: message!.messageId, quote: null as string | null }));
+      for (const quote of quotes) {
+        const wanted = looseMemoryText(quote);
+        if (wanted.length === 0) continue;
+        // The first cited message that contains the quote and has no quote yet; otherwise the quote is left out.
+        const index = cited.findIndex((message, position) => mapped[position].quote === null &&
+          looseMemoryText(message!.content).includes(wanted));
+        if (index >= 0) mapped[index].quote = quote;
+      }
+      return Object.freeze(mapped.map(source => Object.freeze(source)));
+    };
+    const notes: ExplorerPrivateMemoryNote[] = [];
+    for (const note of gateB ? memory.notes : []) {
+      // Never more than three notes, whatever is handed in.
+      if (notes.length >= EXPLORER_SAFETY_REPLY_LIMITS.memoryNotes) break;
+      const noteSources = sources(note.sourceRefs, note.quotes);
+      if (noteSources === null || (note.topicId !== null && !topicIds.has(note.topicId))) continue;
+      notes.push(Object.freeze({ text: note.text, whoseWords: note.whoseWords, highlight: note.highlight,
+        sources: noteSources, compassTopicId: note.topicId }));
+    }
+    // The stops are mapped first, so that a question about a stop recorded in this same reply can name that stop's
+    // position wherever the model put the question (before or after the stop). The changes themselves keep the
+    // model's order; nothing is reordered. stopIndex is the 0-based position among the changes of a stop kind.
+    const isStop = (kind: string) => kind === "non_use" || kind === "non_use_unclear" || kind === "not_now" || kind === "stop_questions";
+    const stopChanges: (ExplorerPrivateMemoryChange | null)[] = [];
+    for (const event of memory.events) {
+      // Round 4: a stop is never dropped here. A note or topic that was not supplied for this message is left out
+      // and the stop is kept, recorded by its label (the scope rules already allow a stop that names neither).
+      // Every stop the parser passed on is sent; the database records up to its limit for one answer and treats
+      // the rest as unresolved.
+      if (event.kind === "non_use") {
+        stopChanges.push(Object.freeze({ kind: event.kind, scope: event.scope,
+          pointId: event.noteId !== null && stopTargets.has(event.noteId) ? event.noteId : null,
+          compassTopicId: event.topicId !== null && topicIds.has(event.topicId) ? event.topicId : null,
+          label: safeLabel(event.label), sourceMessageId: nowId }));
+      } else if (event.kind === "non_use_unclear") {
+        // Round 5: the ids that were not supplied are left out first, and only then the first three are kept.
+        stopChanges.push(Object.freeze({ kind: event.kind, pointIds: Object.freeze(event.noteIds.filter(id => stopTargets.has(id))
+          .slice(0, EXPLORER_SAFETY_REPLY_LIMITS.memoryNoteIds)),
+          label: safeLabel(event.label), sourceMessageId: nowId }));
+      } else if (event.kind === "not_now") {
+        const supplied = event.topicId !== null && topicIds.has(event.topicId);
+        stopChanges.push(Object.freeze({ kind: event.kind, compassTopicId: supplied ? event.topicId : null,
+          label: supplied ? null : safeLabel(event.label ?? EXPLORER_SAFETY_MEMORY_LABEL_REPLACEMENT), sourceMessageId: nowId }));
+      } else if (event.kind === "stop_questions") {
+        stopChanges.push(Object.freeze({ kind: event.kind, sourceMessageId: nowId }));
+      }
+    }
+    // "Stop asking me things like that" (choice 5) holds for the rest of the conversation: while such a stop is
+    // supplied, or recorded by this very reply, a question about importance or about a reading is not recorded. A
+    // clarification of an unclear "don't use that" and a remember-again question stay allowed (sentences 28 and 16).
+    // Round 8 (Paul's case A): a "stop asking" that is still an outstanding request (not recorded yet) counts
+    // exactly the same.
+    const questionsStopped = (section.stops as readonly { kind: string }[]).some(stop => stop.kind === "stop_questions") ||
+      (section.outstanding as readonly { kind: string }[]).some(request => request.kind === "stop_questions") ||
+      stopChanges.some(change => change !== null && change.kind === "stop_questions");
+    const changes: ExplorerPrivateMemoryChange[] = [];
+    let stopPosition = 0, others = 0, confirmationsSent = 0;
+    for (const event of memory.events) {
+      if (isStop(event.kind)) {
+        // Gate A: the floor only.
+        const change = stopChanges[stopPosition++];
+        if (change !== null) changes.push(change);
+        continue;
+      }
+      // Never more than three changes that are not stops (answers and questions included), whatever is handed in.
+      if (others >= EXPLORER_SAFETY_REPLY_LIMITS.memoryOtherEvents) continue;
+      if (event.kind === "answer") {
+        if (question === null || question.id !== event.questionId || !MEMORY_ANSWER_VALUES[question.kind].includes(event.value)) continue;
+        // Gate A for the confirmation of a stop; Gate B for every other answer.
+        const confirmsStop = question.kind === "clarify_non_use" && event.value === "confirm";
+        if (!confirmsStop && !gateB) continue;
+        // A confirmation may name its target: some of the pending stop's candidate notes (material), or a supplied
+        // Compass topic (topic). Anything that was not supplied drops the answer; the pending stop then stays pending.
+        const pending = (section.stops as readonly ShownStop[])
+          .find(stop => stop.ref === question.stopRef && stop.kind === "non_use_pending");
+        const shown = (pending?.candidates ?? []).map(candidate => candidate.id);
+        if (event.noteIds !== null) {
+          const candidateIds = new Set(shown);
+          if (!confirmsStop || event.scope !== "material" || event.noteIds.some(id => !candidateIds.has(id))) continue;
+        }
+        if (event.topicId !== null && (!confirmsStop || event.scope !== "topic" || !topicIds.has(event.topicId))) continue;
+        // Round 6 (review 629, finding 4): a material confirmation that names no notes means the notes the Explorer
+        // was shown, so it is sent as exactly the candidates supplied in this Send for that pending stop, never as
+        // "every stored candidate" (one of those may be hidden and protected on its own).
+        let pointIds: readonly string[] | null = event.noteIds;
+        if (confirmsStop && event.scope === "material" && pointIds === null) {
+          // With no candidate shown at all (or no pending stop shown for the question) there is nothing the
+          // Explorer could have confirmed as material: the confirmation is not sent, the pending stop stays in
+          // force and nothing else of this answer is saved. A material confirmation is never sent without its
+          // notes (agreed with the database side: there, no list still means every stored candidate).
+          if (shown.length === 0) continue;
+          pointIds = Object.freeze(shown.slice(0, EXPLORER_SAFETY_REPLY_LIMITS.memoryNoteIds));
+        }
+        others++;
+        if (event.value === "confirm") confirmationsSent++;
+        changes.push(Object.freeze({ kind: event.kind, questionId: question.id, value: event.value, scope: event.scope,
+          label: safeLabel(event.label), pointIds, compassTopicId: event.topicId, sourceMessageId: nowId }));
+        continue;
+      }
+      if (event.kind === "asked") {
+        // Gate C: never at level 2 or above.
+        if (!gateC) continue;
+        if (event.question === "importance" || event.question === "reading") {
+          if (questionsStopped) continue;
+          if (event.noteId === null || !noteVersions.has(event.noteId)) continue;
+          others++;
+          changes.push(Object.freeze({ kind: event.kind, question: event.question, stopId: null, stopIndex: null, pointId: event.noteId }));
+        } else if (event.stopRef !== null) {
+          const stopId = stopIds.get(event.stopRef);
+          if (stopId === undefined) continue;
+          others++;
+          changes.push(Object.freeze({ kind: event.kind, question: event.question, stopId, stopIndex: null, pointId: null }));
+        } else if (event.stopIndex !== null && event.stopIndex < stopChanges.length && stopChanges[event.stopIndex] !== null) {
+          // Its position among the stops that are actually sent. Round 5: the real position is sent, whatever
+          // it is (a duplicate question stop takes no recording slot in the database, so the fourth or a later
+          // stop of an answer can be recorded); the database resolves it against the stops it recorded.
+          const stopIndex = stopChanges.slice(0, event.stopIndex).filter(change => change !== null).length;
+          others++;
+          changes.push(Object.freeze({ kind: event.kind, question: event.question, stopId: null, stopIndex, pointId: null }));
+        }
+        continue;
+      }
+      // Gate B: changes to an existing note, below level 2 only.
+      if (!gateB) continue;
+      if (event.kind === "correct") {
+        const corrected = sources(event.sourceRefs, event.quotes);
+        if (corrected === null || noteVersions.get(event.noteId) !== event.version) continue;
+        others++;
+        changes.push(Object.freeze({ kind: event.kind, pointId: event.noteId, expectedVersion: event.version, text: event.text,
+          whoseWords: event.whoseWords, highlight: event.highlight, sources: corrected }));
+      } else if (event.kind === "retire" || event.kind === "not_important") {
+        if (!noteVersions.has(event.noteId)) continue;
+        others++;
+        changes.push(Object.freeze({ kind: event.kind, pointId: event.noteId, sourceMessageId: nowId }));
+      } else if (event.kind === "dated_note") {
+        const source = messages.get(event.sourceRef);
+        if (source === undefined || !noteVersions.has(event.noteId)) continue;
+        others++;
+        changes.push(Object.freeze({ kind: event.kind, pointId: event.noteId, text: event.text, sourceMessageId: source.messageId }));
+      }
+    }
+    // Round 4: a confirmation of a "don't use that" that is not sent (no such question was supplied, or it names
+    // a note or topic that was not supplied for it) is not lost silently either: the pending stop stays in force,
+    // and this answer then saves nothing else. Only the stops and the confirmations that are sent remain.
+    const confirmations = memory.events.filter(event => event.kind === "answer" && event.value === "confirm").length;
+    if (confirmations !== confirmationsSent) {
+      const kept = changes.filter(change => isStop(change.kind) || (change.kind === "answer" && change.value === "confirm"));
+      if (kept.length === 0) return null;
+      return Object.freeze({ version: "explorer-memory-reply.v1" as const, notes: Object.freeze([]), changes: Object.freeze(kept) });
+    }
+    if (notes.length === 0 && changes.length === 0) return null;
+    return Object.freeze({ version: "explorer-memory-reply.v1" as const, notes: Object.freeze(notes), changes: Object.freeze(changes) });
   } catch { return null; }
 }
 
@@ -70,14 +353,30 @@ export type ExplorerPrivatePrepareParameters = ExplorerPrivateObserveParameters 
   p_message_id: string; p_snapshot_id: string; p_invocation_id: string; p_body: string;
   p_context_serialization: string; p_context_fingerprint_sha256: string; p_request_mode: string;
   p_trusted_response_version: string; p_resource_policy_version: string; p_expected_safety_version: number; p_model_name: string;
-  p_reply_choice: boolean }>;
+  p_reply_choice: boolean;
+  // Memory step 2: the Explorer's time zone and offset as the browser reported them with this Send. Each is sent
+  // only when present (the database's defaults are null); the database stores them with the Send and never changes
+  // them. Memory saving does not require them.
+  p_time_zone?: string; p_utc_offset_minutes?: number }>;
 export type ExplorerPrivateReplyKind = "ordinary" | "urgent" | "crisis" | "restricted" | "adult_only" | "none";
+// memory_refused (the name confirmed by the Executor on 2026-12-14) is the closing write's distinct reason under
+// Paul's four-case option (2026-12-03). It covers cases 1 to 4: the stop limits (1, 2), a waiting stop request that
+// cannot be saved (3), including a passing database conflict such as a lock time-out or deadlock, which Paul
+// accepted, and the app's own refusal, before any saving step, of a request under a misspelt memory field that
+// cannot be read or kept, or of a request in a discarded memory section (4).
 export type ExplorerPrivateReplyFailureReason = "deadline" | "transport_failed" | "invalid_response" |
-  "delivery_canceled_before_dispatch" | "dispatch_not_admitted" | "trusted_render_unavailable";
+  "delivery_canceled_before_dispatch" | "dispatch_not_admitted" | "trusted_render_unavailable" | "memory_refused";
 // Paul's approved wording (2026-11-10 22:51:08 CST; it replaced the 2026-11-06 draft, and the name is kept). Only shown
 // after a fresh readiness check. It is true for a typed Send, whose words stay in the message box; for a Send started
 // by a button the screen shows EXPLORER_FAILED_REPLY_BUTTON_NOTE instead (explorerPrivateConversationResponse.ts).
 export const EXPLORER_FAILED_REPLY_RETRY_DRAFT = "Your Virtual Guide's reply didn't come through, so your message has no answer yet. Your words are still in the message box. To try again, choose Send.";
+// The memory-refusal warning's two bodies (piece B4 of the failed-Send build plan): Paul's approved words of
+// 2026-12-14, without and with the invitation to Send again. They must equal the constants of the same names in
+// explorerPrivateConversationResponse.ts, whose parser admits the second only when Send works. They are repeated
+// here because this file may import only types from that module (the source-isolation lint rule); the tests in
+// __tests__/explorerMemoryComposition.test.ts compare every warning this file returns with that module's constants.
+const EXPLORER_MEMORY_REFUSED_WARNING_DRAFT = "There was a problem, and your Virtual Guide's reply wasn't saved. If you asked for something in your message, it wasn't recorded.";
+const EXPLORER_MEMORY_REFUSED_RETRY_DRAFT = EXPLORER_MEMORY_REFUSED_WARNING_DRAFT + " To try again, choose Send.";
 export type ExplorerPrivateCompassTopic = Readonly<{
   topicId: string | null; label: string; supports: readonly Readonly<{ ref: string; messageId: string }>[]; ready: boolean;
 }>;
@@ -99,7 +398,10 @@ export type ExplorerPrivateSettleParameters = ActorParameters & Readonly<{
   // value: the database's defaults are null and a null argument leaves its fingerprint unchanged.
   p_waypoint_offer?: ExplorerSafetyWaypointOffer | null;
   p_waypoint_offer_response?: ExplorerSafetyWaypointOfferResponse | null;
-  p_waypoint_offer_drop?: ExplorerSafetyWaypointOfferInvalid | null }>;
+  p_waypoint_offer_drop?: ExplorerSafetyWaypointOfferInvalid | null;
+  // Memory step 2 (migration 20261118000000_explorer_memory_saving.sql): supplied only when at least one memory
+  // item survived the gates; omitted otherwise, so a settlement without memory is sent exactly as before.
+  p_memory?: ExplorerPrivateMemory | null }>;
 export type ExplorerPrivateMutateParameters = ActorParameters & Readonly<{
   p_conversation_id: string; p_operation_id: string; p_expected_revision: number; p_command_fingerprint: string;
   p_kind: string; p_source_message_id: string | null; p_item_id: string | null; p_waypoint_id: string | null;
@@ -186,7 +488,10 @@ export type ExplorerPrivateConversationDependencies = Readonly<{
   buildContext?: (input: Readonly<{ actor: ExplorerConversationActor; row: ExplorerPrivateRpcRow; state: ExplorerConversationState;
     command: Extract<ExplorerConversationCommand, { kind: "send" }>; ids: ExplorerConversationTurnIds;
     readiness: ExplorerPrivateOperationalReadiness; mode: ExplorerSafetyReplyRequest["mode"]; signal?: AbortSignal }>) => Promise<Readonly<{
-      request: ExplorerSafetyReplyRequest; evidence: ExplorerPrivateContextEvidence }>>;
+      request: ExplorerSafetyReplyRequest; evidence: ExplorerPrivateContextEvidence;
+      // Memory step 2, fix round: true only when the memory labels cannot fit their allowance. Such a context is
+      // recorded by prepare and NEVER sent: the Send is settled as a failed reply without an AI call.
+      memoryLabelsOverAllowance?: true }>>;
   renderer?: Readonly<{ verificationReceiptSha256: string;
     failureAssistance: Readonly<{ support: string; adultPolicy: string; supportAndAdultPolicy: string; temporarilyUnavailable: string }>;
     render: (plan: ExplorerSafetyReplyPlan, readiness: ExplorerPrivateOperationalReadiness, signal: AbortSignal) => Promise<Readonly<{
@@ -201,6 +506,9 @@ export type ExplorerPrivateConversationDependencies = Readonly<{
   // Send now? Anything but true reports it unavailable. It can only turn "available" into
   // "unavailable", never the reverse; when absent, the earlier "available" result is unchanged.
   sendCapacityAvailable?: () => boolean;
+  // Memory step 2, round 3: makes a recognition label safe before its stop is recorded (the token counter's
+  // safeExplorerMemoryLabel, supplied by the server composition). Synchronous; optional like the capacity check.
+  safeMemoryLabel?: (label: string) => string;
 }>;
 // Only an explicit AV3 governed builder can satisfy this adapter. It reuses
 // exact assembled context BYTES; it never invokes the old prose-first runtime.
@@ -213,7 +521,8 @@ export function adaptPrivateGovernedExplorerContextBuilder(
       command: input.command, ids: input.ids, mode: input.mode, ...(input.signal === undefined ? {} : { signal: input.signal }) });
     const evidence = built.evidence;
     if (built.request.contractVersion !== "virtual-guide-conversation.v1" ||
-      !pinnedPolicyText(built.request.authorizedContext, input.readiness.configuration, input.mode) ||
+      !pinnedPolicyText(built.request.authorizedContext, input.readiness.configuration, input.mode,
+        explorerMemoryEvidenceOf(input.row.authority_context) !== null) ||
       typeof evidence.p_authorization_version !== "string" || !/^AV3:[0-9A-F]{64}$/.test(evidence.p_authorization_version) ||
       evidence.p_methodology_context_pack_id !== input.readiness.methodology.packId ||
       evidence.p_methodology_context_pack_version_id !== input.readiness.methodology.versionId ||
@@ -224,7 +533,8 @@ export function adaptPrivateGovernedExplorerContextBuilder(
         evidence.p_crisis_version, evidence.p_role_version, evidence.p_instruction_version].every((value) => typeof value === "string")) {
       throw new Error("explorer_private_context_unavailable");
     }
-    return Object.freeze({ request: parseExplorerSafetyReplyRequest({
+    return Object.freeze({ ...(built.memoryLabelsOverAllowance === true ? { memoryLabelsOverAllowance: true as const } : {}),
+      request: parseExplorerSafetyReplyRequest({
       contractVersion: EXPLORER_SAFETY_REQUEST_VERSION, invocationId: built.request.invocationId,
       explorerId: built.request.explorerId, sessionId: built.request.sessionId, contextSnapshotId: built.request.contextSnapshotId,
       contextFingerprint: built.request.contextFingerprint, authorizedContext: built.request.authorizedContext,
@@ -241,18 +551,26 @@ export function adaptPrivateGovernedExplorerContextBuilder(
 // cannot bind the reviewed behavior to the bytes that will actually be sent.
 // The selected mode fixes both the revision and section presence before prepare.
 // Classification-only input is assembled without Compass data, never stripped here.
+// Memory step 2: the memory section is present exactly when the mode is classification_and_reply and the read that
+// fed the builder supplied memory evidence (memoryEvidenceSupplied); then the memory revision is required. A
+// classification-only context never carries it, and a reply context without evidence keeps the Compass revision.
 function pinnedPolicyText(serialization: string, configuration: ExplorerPrivateConfigurationCandidate,
-  mode: ExplorerSafetyReplyRequest["mode"]): boolean {
+  mode: ExplorerSafetyReplyRequest["mode"], memoryEvidenceSupplied: boolean): boolean {
   try {
     const envelope: unknown = JSON.parse(serialization);
     if (envelope === null || typeof envelope !== "object" || Array.isArray(envelope)) return false;
     const context = envelope as Record<string, unknown>;
     if (mode === "classification_only") {
-      if (context.contractVersion !== "wi007-v0.1+onboarding-fields-v2" || Object.hasOwn(context, "compassContext")) return false;
+      if (context.contractVersion !== "wi007-v0.1+onboarding-fields-v2" || Object.hasOwn(context, "compassContext") ||
+        Object.hasOwn(context, "memoryContext")) return false;
     } else if (mode === "classification_and_reply") {
-      if (context.contractVersion !== EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION ||
+      if (context.contractVersion !== (memoryEvidenceSupplied ? EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION : EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION) ||
         !Object.hasOwn(context, "compassContext") || context.compassContext === null ||
         typeof context.compassContext !== "object" || Array.isArray(context.compassContext)) return false;
+      if (Object.hasOwn(context, "memoryContext") !== memoryEvidenceSupplied) return false;
+      if (memoryEvidenceSupplied && (context.memoryContext === null || typeof context.memoryContext !== "object" ||
+        Array.isArray(context.memoryContext) ||
+        (context.memoryContext as Record<string, unknown>).version !== EXPLORER_MEMORY_CONTEXT_VERSION)) return false;
     } else return false;
     for (const key of ["globalPolicy", "roleBehavior", "crisisBehavior"] as const) {
       const part = (envelope as Record<string, unknown>)[key];
@@ -424,17 +742,58 @@ function sendCapacityAvailable(dependencies: ExplorerPrivateConversationDependen
   if (dependencies.sendCapacityAvailable === undefined) return true;
   try { return dependencies.sendCapacityAvailable() === true; } catch { return false; }
 }
+// Paul's answer 1b (decision record of 2026-12-04, 10:12:48 CST; piece B6 of the failed-Send build plan): the
+// screen holds one notice. When a safety, adults-only, support or pause notice applies at the same time as the
+// memory-refusal warning, that notice shows first; the warning shows on the next read with room for it, while it
+// still applies (his answer 1a: until the Explorer's next Send in that conversation is prepared).
+// This table is the one statement of that order where the warning and another notice are candidates for the same
+// result (the closed Send, its exact Retry, a plain read). true: the kind shows before the warning. false: Paul's
+// answer does not name the kind, and the warning shows in its place (the plain temporarily-unavailable assistance,
+// as since piece B4). Two results do not consult it: an exact Retry of an older failed-reply Send (it gets the
+// failed-reply notice when Send works, see replayedSend) and a later Send that fails before it is prepared (it gets
+// that Send's own assistance, if any). Each of them shows the warning on the next read, while it still applies.
+// A new assistance kind does not compile until it has a line here.
+const SHOWS_BEFORE_MEMORY_REFUSED: Readonly<Record<ExplorerPrivateAssistance["kind"], boolean>> = Object.freeze({
+  paused: true, support: true, adult_policy: true, temporarily_unavailable: false, reply_failed: false, memory_refused: false });
+// The one notice to return when `other` (the notice otherwise written for the same result, or null) meets the
+// memory-refusal warning (null when the warning does not apply). Nothing is lost when the warning gives way: the
+// database keeps its mark, so the next read with room shows the warning.
+export function explorerAssistanceWithMemoryRefused(other: ExplorerPrivateAssistance | null,
+  warning: ExplorerPrivateAssistance | null): ExplorerPrivateAssistance | null {
+  if (warning === null) return other;
+  return other !== null && SHOWS_BEFORE_MEMORY_REFUSED[other.kind] === true ? other : warning;
+}
+// The hard-stop pause as one read reports it, for the order above. "paused": a pause applies. "none": the read
+// answered that no pause applies. "unknown": the read was not made, failed, or gave another outcome; no pause
+// notice can be written then, so the warning has room, but nothing invites another Send. "denied": the sign-in no
+// longer holds.
+type ExplorerPauseCheck = Readonly<{ status: "none" | "unknown" | "denied" }> | Readonly<{ status: "paused"; row: ExplorerPrivatePauseRow }>;
+const PAUSE_UNKNOWN: ExplorerPauseCheck = Object.freeze({ status: "unknown" });
+async function readPauseCheck(dependencies: ExplorerPrivateConversationDependencies, actor: ExplorerConversationActor): Promise<ExplorerPauseCheck> {
+  try {
+    const row = await dependencies.repository.pause(actor);
+    if (row.outcome === "denied") return Object.freeze({ status: "denied" });
+    if (row.outcome !== "ok") return PAUSE_UNKNOWN;
+    return row.notice_kind === null || row.notice_kind === undefined ? Object.freeze({ status: "none" }) : Object.freeze({ status: "paused", row });
+  } catch { return PAUSE_UNKNOWN; /* Saved history remains readable without the notice; a Send checks the pause again. */ }
+}
+// `withPause` (piece B6): the recheck for a turn closed as memory_refused also reads the hard-stop pause, as a
+// plain read does: only when readiness answered (no pause notice can be written without it), and before the fresh
+// read, so that read stays the last wait. After a denied pause read no further read is made; the caller answers
+// "denied". The failed-reply path passes nothing and reads no pause, as before.
 async function refreshFailedReplyReadiness(dependencies: ExplorerPrivateConversationDependencies, actor: ExplorerConversationActor,
   first: Awaited<ReturnType<typeof freshRead>>, signal?: AbortSignal,
-  operation?: Readonly<{ operationId: string; fingerprint: string }>) {
+  operation?: Readonly<{ operationId: string; fingerprint: string }>, withPause = false) {
   let fresh = first;
   let readiness: ExplorerPrivateOperationalReadiness | null = null;
+  let pause = PAUSE_UNKNOWN;
   if (fresh.result.ok && fresh.row !== null && !signal?.aborted) {
     try { readiness = verifiedReadiness(await dependencies.resolveOperationalReadiness?.(actor, fresh.row) ?? null, dependencies); }
     catch { /* A failed readiness check keeps the unavailable screen. */ }
-    fresh = await freshRead(dependencies, actor, operation);
+    if (withPause && readiness !== null) pause = await readPauseCheck(dependencies, actor);
+    if (pause.status !== "denied") fresh = await freshRead(dependencies, actor, operation);
   }
-  return { fresh, readiness };
+  return { fresh, readiness, pause };
 }
 function failedReplyRetryResult(current: ExplorerConversationResult, available: boolean, messageId: string,
   dependencies: ExplorerPrivateConversationDependencies): ExplorerPrivateConversationResult | null {
@@ -452,23 +811,104 @@ function replayHasFailedReply(row: ExplorerPrivateRpcRow): boolean {
     !Array.isArray(authority) && Object.hasOwn(authority, "replayFailedReply") &&
     (authority as Record<string, unknown>).replayFailedReply === true;
 }
+// Failed-Send fix, piece B4 (migration 20261204000000_explorer_memory_refused_reason.sql). The read adds two marks to
+// its authority object about a Send closed with the reason memory_refused: latestSendMemoryRefused on every read
+// while that Send is the conversation's latest Send (it ends when the next Send is prepared, which is Paul's answer
+// 1a of 2026-12-04: the warning stays until the Explorer's next Send in that conversation), and replayMemoryRefused
+// on an exact Retry of such a Send. Only a mark that is exactly true counts.
+function hasMemoryRefusedMark(row: ExplorerPrivateRpcRow | null, mark: "latestSendMemoryRefused" | "replayMemoryRefused"): boolean {
+  const authority = row?.authority_context;
+  return authority !== null && authority !== undefined && typeof authority === "object" && !Array.isArray(authority) &&
+    Object.hasOwn(authority, mark) && (authority as Record<string, unknown>)[mark] === true;
+}
+// Whether a read shows that the memory-refusal warning applies: the database's own mark (never the app's belief
+// about its closing write), a conversation, no waiting turn, and a conversation that is not ended. The read keeps
+// the mark on a conversation ended after a refused reply; the app drops it here, by the session's status (the
+// Executor's answer to piece B1's question).
+function memoryRefusedApplies(read: Readonly<{ result: ExplorerConversationResult; row: ExplorerPrivateRpcRow | null }>): boolean {
+  return hasMemoryRefusedMark(read.row, "latestSendMemoryRefused") && read.result.ok && read.result.state.conversationId !== null &&
+    !read.result.state.pendingTurn && read.result.state.sessionStatus !== "ended";
+}
+// The warning itself, in Paul's approved words of 2026-12-14 (explorerPrivateConversationResponse.ts).
+function memoryRefusedAssistance(invite: boolean): ExplorerPrivateAssistance {
+  return Object.freeze({ kind: "memory_refused", body: invite ? EXPLORER_MEMORY_REFUSED_RETRY_DRAFT : EXPLORER_MEMORY_REFUSED_WARNING_DRAFT,
+    persisted: false });
+}
+// What the recheck after a close learned about the hard-stop pause, for the closed turn's result below: the pause
+// read's answer, the readiness that can write the notice (null: none can be written), and the policy known before
+// the final read (pauseAssistance's `earlier`).
+type MemoryRefusedPauseFacts = Readonly<{ check: ExplorerPauseCheck; readiness: ExplorerPrivateOperationalReadiness | null;
+  earlier: ExplorerConversationPolicy }>;
+// The result of a Send, or of its exact Retry, whose turn the given read shows closed as memory_refused; null when
+// the read does not show that. Paul's answer 1b of 2026-12-04 (piece B6): the callers write support or adults-only
+// assistance first when the safety facts call for it, and a hard-stop pause notice comes first here, written as a
+// plain read writes it (from the final read's own policy, with no message of its own and without "has not been
+// sent or saved", because this Send's message is saved). The warning then shows on the next read with room for it.
+// `available` is the answer of a fresh readiness check. The warning does not depend on it or on message room,
+// because it must show when Send is off; only the reported availability and the invitation do. The invitation to
+// Send again is added only when Send works (the failed-reply notice's conditions: the Guide available, capacity,
+// the ordinary safety state, room for a message and its reply), the pause read answered that no pause applies (a
+// Send under a pause is refused; a pause read that did not answer is not taken as "no pause"), and this Send's own
+// message is the conversation's newest message, so nothing promises another Send at 99 saved messages or under a
+// pause, or names words that are not the latest.
+function memoryRefusedResult(read: Readonly<{ result: ExplorerConversationResult; row: ExplorerPrivateRpcRow | null }>,
+  available: boolean, messageId: string, dependencies: ExplorerPrivateConversationDependencies,
+  pause: MemoryRefusedPauseFacts): ExplorerPrivateConversationResult | null {
+  const current = read.result;
+  if (!memoryRefusedApplies(read) || !current.ok) return null;
+  // Send is reported off when the reads show no known safety state, as on the failed-reply path: safety is
+  // checked again before Send works (the Executor's choice, fix round R1 of the failed-Send build).
+  const open = available && sendCapacityAvailable(dependencies) && current.state.compassSuggestionReplies !== "unavailable";
+  const newest = current.state.messages.at(-1);
+  const invite = open && pause.check.status === "none" && current.state.compassSuggestionReplies === "available" &&
+    current.state.messages.length <= EXPLORER_CONVERSATION_LIMITS.messages - 2 &&
+    newest !== undefined && newest.id === messageId && newest.role === "explorer";
+  const notice = pause.check.status === "paused" && pause.readiness !== null && read.row !== null
+    ? pauseAssistance(dependencies, pause.readiness, pause.check.row, parseExplorerPrivatePolicy(read.row.policy_state),
+      pause.earlier, null, false) : null;
+  return Object.freeze({ result: Object.freeze({ ...current,
+    state: Object.freeze({ ...current.state, providerState: open ? "available" as const : "unavailable" as const }) }),
+    assistance: explorerAssistanceWithMemoryRefused(notice, memoryRefusedAssistance(invite)) });
+}
 async function replayedSend(row: ExplorerPrivateRpcRow, available: boolean, actor: ExplorerConversationActor,
   command: Extract<ExplorerConversationCommand, { kind: "send" }>, dependencies: ExplorerPrivateConversationDependencies,
   signal?: AbortSignal): Promise<ExplorerPrivateConversationResult> {
-  const result = stateResult(row, available);
-  if (!replayHasFailedReply(row) || !result.ok || result.state.conversationId === null || result.state.pendingTurn) {
+  // An ended conversation reports Send off, as the contract requires and as the F2 return below does: a
+  // duplicate of this Send's operation found during a new Send (whose callers pass capacity() as `available`),
+  // in a conversation another tab has ended meanwhile, must not report it on (D3 stage 1; review of fix round R3,
+  // P2). Only the early returns below report this result's availability; `refused` and the recheck do not read it.
+  const replayed = stateResult(row, available);
+  const result = replayed.ok && replayed.state.sessionStatus === "ended" ? stateResult(row) : replayed;
+  // An exact Retry of a Send closed as memory_refused gets the memory-refusal warning, never the failed-reply
+  // sentence (the read sets replayMemoryRefused for it, and not replayFailedReply). The warning lasts until the
+  // Explorer's next Send in the conversation: once a later Send has been prepared the read no longer carries
+  // latestSendMemoryRefused, and the Retry returns the saved conversation with no notice, like any other replay.
+  const refused = hasMemoryRefusedMark(row, "replayMemoryRefused") && memoryRefusedApplies({ result, row });
+  if (!(replayHasFailedReply(row) || refused) || !result.ok || result.state.conversationId === null || result.state.pendingTurn) {
     return Object.freeze({ result, assistance: null });
   }
   const ids = deriveExplorerPrivateTurnIds(actor, result.state.conversationId, command.operationId);
   if (!result.state.messages.some(message => message.id === ids.messageId && message.role === "explorer") ||
       result.state.messages.some(message => message.id === ids.replyId)) return Object.freeze({ result, assistance: null });
   const operation = { operationId: command.operationId, fingerprint: explorerConversationCommandFingerprint(command) };
+  // Piece B6: for the closed Send the recheck also reads the hard-stop pause (the Retry was recognized by the
+  // command's first read, before any pause check), so a pause notice comes first (Paul's answer 1b).
   const refreshed = await refreshFailedReplyReadiness(dependencies, actor,
-    { result, row: row as ExplorerPrivateReadRow }, signal, operation);
+    { result, row: row as ExplorerPrivateReadRow }, signal, operation, refused);
+  if (refreshed.pause.status === "denied") return failed("denied");
   let fresh = refreshed.fresh;
   const readiness = refreshed.readiness;
   if (signal?.aborted) return failed();
-  if (readiness === null) return Object.freeze({ result: fresh.result, assistance: null });
+  // The warning for the Retry, from the latest read: still the same closed Send, with no reply. Under a pause
+  // the result carries the pause notice in the warning's place.
+  const warned = (open: boolean): ExplorerPrivateConversationResult | null => refused && fresh.row !== null &&
+    hasMemoryRefusedMark(fresh.row, "replayMemoryRefused") && fresh.result.ok && fresh.result.state.conversationId === ids.conversationId &&
+    !fresh.result.state.messages.some(message => message.id === ids.replyId)
+    ? memoryRefusedResult(fresh, open, ids.messageId, dependencies,
+      { check: refreshed.pause, readiness, earlier: parseExplorerPrivatePolicy(row.policy_state) }) : null;
+  // Without readiness no safety or support assistance can be written, so the warning has room; it is given without
+  // the invitation and with the Guide reported unavailable.
+  if (readiness === null) return warned(false) ?? Object.freeze({ result: fresh.result, assistance: null });
   const fallback = detectExplorerFallback(command.body, readiness.configuration.fallback);
   let policy = retainKnownPolicy(parseExplorerPrivatePolicy(row.policy_state), parseExplorerPrivatePolicy(fresh.row?.policy_state));
   let safety = combineExplorerSafety({ policy, fallback, model: null });
@@ -479,6 +919,22 @@ async function replayedSend(row: ExplorerPrivateRpcRow, available: boolean, acto
     if (signal?.aborted) return failed();
     policy = retainKnownPolicy(policy, parseExplorerPrivatePolicy(fresh.row?.policy_state));
     safety = combineExplorerSafety({ policy, fallback, model: null });
+  } else if (refused) {
+    const warning = warned(true);
+    if (warning !== null) return warning;
+    // The read after the readiness check no longer shows the closed Send (a later Send was prepared, or the
+    // replay's marks are gone): the saved conversation with no notice, as said above (fix round R1). A read that
+    // failed keeps the failure assistance below. Send is reported on exactly where memoryRefusedResult would
+    // report it for this Retry (readiness answered here): Send capacity, a conversation that has not ended (the
+    // contract requires an ended conversation to report it off) and a known safety state. A waiting turn does
+    // not turn it off: the contract allows it with a waiting turn (fix round R3).
+    if (fresh.result.ok) {
+      const open = sendCapacityAvailable(dependencies) && fresh.result.state.sessionStatus !== "ended" &&
+        fresh.result.state.compassSuggestionReplies !== "unavailable";
+      return Object.freeze({ result: Object.freeze({ ...fresh.result,
+        state: Object.freeze({ ...fresh.result.state, providerState: open ? "available" as const : "unavailable" as const }) }),
+        assistance: null });
+    }
   } else if (fresh.row !== null && replayHasFailedReply(fresh.row) && fresh.result.ok &&
       fresh.result.state.conversationId === ids.conversationId && !fresh.result.state.messages.some(message => message.id === ids.replyId)) {
     const retry = failedReplyRetryResult(fresh.result, true, ids.messageId, dependencies);
@@ -516,7 +972,9 @@ export async function readExplorerPrivateConversation(dependencies: ExplorerPriv
     const row = await dependencies.repository.read(actor);
     const state = stateResult(row);
     if (!state.ok) return Object.freeze({ result: state, assistance: null });
-    if (dependencies.resolveOperationalReadiness === undefined) return Object.freeze({ result: state, assistance: null });
+    // The memory-refusal warning needs no readiness: it shows whenever the read carries the database's mark.
+    if (dependencies.resolveOperationalReadiness === undefined) return Object.freeze({ result: state,
+      assistance: memoryRefusedApplies({ result: state, row }) ? memoryRefusedAssistance(false) : null });
     // A GET never ensures an anchor or writes evidence. Readiness is a fresh
     // server capability, not a browser flag or the inert candidate getter.
     let readiness: ExplorerPrivateOperationalReadiness | null = null;
@@ -524,25 +982,26 @@ export async function readExplorerPrivateConversation(dependencies: ExplorerPriv
     catch { /* Saved history remains readable while operational inputs are held. */ }
     const available = readiness !== null;
     // The hard-stop pause, read before the fresh read below so that read stays the last wait.
-    let pause: ExplorerPrivatePauseRow | null = null;
-    if (readiness !== null) {
-      try {
-        const read = await dependencies.repository.pause(actor);
-        if (read.outcome === "denied") return failed("denied");
-        if (read.outcome === "ok") pause = read;
-      } catch { /* Saved history remains readable without the notice; a Send checks the pause again. */ }
-    }
+    const pause = readiness !== null ? await readPauseCheck(dependencies, actor) : PAUSE_UNKNOWN;
+    if (pause.status === "denied") return failed("denied");
     // Readiness may await external governance/storage. Never release the old
     // private projection after that wait without fresh identity and authority.
     const fresh = await freshRead(dependencies, actor);
     const current = fresh.result;
     // Written after the final read, from the returned conversation's own policy, so the notice cannot contradict it.
-    const notice = readiness !== null && pause !== null && fresh.row !== null
-      ? pauseAssistance(dependencies, readiness, pause, parseExplorerPrivatePolicy(fresh.row.policy_state),
+    const notice = readiness !== null && pause.status === "paused" && fresh.row !== null
+      ? pauseAssistance(dependencies, readiness, pause.row, parseExplorerPrivatePolicy(fresh.row.policy_state),
         parseExplorerPrivatePolicy(row.policy_state), null, false) : null;
     return Object.freeze({ result: current.ok ? Object.freeze({ ...current,
       state: Object.freeze({ ...current.state, providerState: available ? "available" : "unavailable" }) }) : current,
-      assistance: current.ok ? notice : null });
+      // Paul's answer 1b (2026-12-04): the pause notice comes first (explorerAssistanceWithMemoryRefused, the one
+      // rule). Otherwise the memory-refusal warning, from the same final read, while the conversation's latest
+      // Send is the one closed as memory_refused (his answer 1a: until the next Send is prepared); never for an
+      // ended conversation or while a turn waits. A plain read (a Reload, a newly opened screen, another device)
+      // cannot know what is in the message box, so its warning never invites another Send. A read writes no
+      // support or adults-only assistance, and without readiness it writes no pause notice, so on those reads the
+      // warning has room.
+      assistance: current.ok ? explorerAssistanceWithMemoryRefused(notice, memoryRefusedApplies(fresh) ? memoryRefusedAssistance(false) : null) : null });
   } catch { return failed(); }
 }
 function reviewFailure(error: "denied" | "unavailable" = "unavailable"): ExplorerPrivateConversationReviewResult {
@@ -648,7 +1107,7 @@ export async function commandExplorerPrivateConversation(input: Readonly<{ comma
     }
     // Historical exact command replay precedes new configuration/source/model work.
     if (readRow.outcome === "exact_replay") return command.kind === "send"
-      ? replayedSend(readRow, false, actor, command, dependencies, input.signal) : Object.freeze({ result: read, assistance: null });
+      ? await replayedSend(readRow, false, actor, command, dependencies, input.signal) : Object.freeze({ result: read, assistance: null });
     if (["add_compass", "confirm_priority", "respond_compass_suggestion", "confirm_compass_arrangement",
       "confirm_compass_category"].includes(command.kind)) return failed("refresh_required");
     if (read.state.pendingTurn || input.signal?.aborted) return failed("refresh_required");
@@ -841,7 +1300,7 @@ export async function commandExplorerPrivateConversation(input: Readonly<{ comma
     // Retained positive facts serve failure assistance only, never dispatch permission.
     let rememberedPolicy = policy;
     async function transient(marker: ExplorerPrivateSignalMarker, persistence: "failed" | "unconfirmed" = "failed",
-      replyFailed = false) : Promise<ExplorerPrivateConversationResult> {
+      replyFailed = false, memoryRefused = false) : Promise<ExplorerPrivateConversationResult> {
       const safety = combineExplorerSafety({ policy: retainKnownPolicy(rememberedPolicy, policy), fallback, model: knownModel });
       const critical = safety.restrictedLevel !== null || safety.adultReflectionStopped;
       if (critical) {
@@ -852,13 +1311,22 @@ export async function commandExplorerPrivateConversation(input: Readonly<{ comma
       // Policy this read shows is kept even if a later read on the failed-reply path fails (review of D-11, finding 1).
       const seenPolicy = retainKnownPolicy(rememberedPolicy, parseExplorerPrivatePolicy(fresh.row?.policy_state));
       let available = false;
+      // Piece B6: what the recheck after a close learns about the hard-stop pause (nothing until it runs).
+      let pauseFacts: MemoryRefusedPauseFacts = { check: PAUSE_UNKNOWN, readiness: null, earlier: seenPolicy };
       // A confirmed failed reply does not make operational readiness unavailable.
       // Recheck readiness, then identity and current state after that awaited check.
       // Uncertain settlement and critical assistance keep their existing behavior.
-      if (replyFailed && !critical && fresh.result.ok && fresh.row !== null && !input.signal?.aborted) {
-        const refreshed = await refreshFailedReplyReadiness(dependencies, actor, fresh, input.signal);
+      // A turn that the read shows closed as memory_refused gets the same recheck (piece B4 of the failed-Send
+      // build plan). A turn the read still shows waiting gets none and stays as the database has it.
+      // For the closed turn the recheck also reads the hard-stop pause (piece B6, Paul's answer 1b): a pause that
+      // began while this Send ran comes first, and the warning shows on the next read with room for it.
+      if ((replyFailed || (memoryRefused && memoryRefusedApplies(fresh))) && !critical && fresh.result.ok && fresh.row !== null &&
+          !input.signal?.aborted) {
+        const refreshed = await refreshFailedReplyReadiness(dependencies, actor, fresh, input.signal, undefined, memoryRefused);
+        if (refreshed.pause.status === "denied") return failed("denied");
         available = refreshed.readiness !== null;
         fresh = refreshed.fresh;
+        pauseFacts = { check: refreshed.pause, readiness: refreshed.readiness, earlier: seenPolicy };
         if (fresh.row !== null) {
           const latestPolicy = retainKnownPolicy(seenPolicy, parseExplorerPrivatePolicy(fresh.row.policy_state));
           if (latestPolicy.status === "known" && (latestPolicy.restrictedLevel !== null || latestPolicy.adultReflectionStopped)) {
@@ -882,6 +1350,14 @@ export async function commandExplorerPrivateConversation(input: Readonly<{ comma
         const retry = failedReplyRetryResult(current, available, ids.messageId, dependencies);
         if (retry !== null) return retry;
       }
+      // The closed turn's warning, from the last read's own mark. Null (a turn still waiting, or a lost read)
+      // keeps the result below, as before. Critical safety facts never reach this line with the warning: they
+      // return above, through the call that drops it, so support or adults-only assistance comes first; a pause
+      // notice comes first inside memoryRefusedResult (Paul's answer 1b, piece B6).
+      if (memoryRefused && !critical) {
+        const closed = memoryRefusedResult(fresh, available, ids.messageId, dependencies, pauseFacts);
+        if (closed !== null) return closed;
+      }
       // No generated candidate, saved-record claim or private state without a
       // separate fresh authenticated read. Static assistance remains transient.
       void persistence;
@@ -901,7 +1377,7 @@ export async function commandExplorerPrivateConversation(input: Readonly<{ comma
     }
     try {
       fallback = phrase;
-      if (fallback.status !== "available" || input.signal?.aborted) return transient("preparation_unavailable");
+      if (fallback.status !== "available" || input.signal?.aborted) return await transient("preparation_unavailable");
       const observationParameters: ExplorerPrivateObserveParameters = { ...base(actor), p_conversation_id: ids.conversationId,
         p_operation_id: command.operationId, p_logical_operation_id: ids.logicalOperationId, p_expected_revision: command.expectedRevision,
         p_command_fingerprint: fingerprint, p_protocol_version: EXPLORER_SAFETY_REPLY_PROTOCOL,
@@ -911,57 +1387,68 @@ export async function commandExplorerPrivateConversation(input: Readonly<{ comma
       const observed = await beforeDeadline(reserveFrom(), () => dependencies.repository.observe(observationParameters));
       if (observed.outcome === "exact_replay") {
         const replay = await dependencies.repository.read(actor, { operationId: command.operationId, fingerprint });
-        return replay.outcome === "exact_replay" ? replayedSend(replay, capacity(), actor, command, dependencies, input.signal) : transient("preparation_unavailable");
+        return replay.outcome === "exact_replay" ? await replayedSend(replay, capacity(), actor, command, dependencies, input.signal) : await transient("preparation_unavailable");
       }
       if (observed.outcome === "paused") return await pausedAfterCheck(observed.policy_state);
-      if (observed.outcome !== "ok") return transient("preparation_unavailable");
+      if (observed.outcome !== "ok") return await transient("preparation_unavailable");
       policy = parseExplorerPrivatePolicy(observed.policy_state);
       rememberedPolicy = retainKnownPolicy(rememberedPolicy, policy);
       // AV3 includes policy/anchor facts. Observe may advance them, so neither
       // a preanchor read nor ensure's authority is reused as current authority.
       const builderRow = await beforeDeadline(reserveFrom(), () => dependencies.repository.read(actor, { operationId: command.operationId, fingerprint }));
       const builderState = stateResult(builderRow, true);
-      if (!builderState.ok || builderState.state.conversationId !== ids.conversationId) return transient("preparation_unavailable");
-      if (builderRow.outcome === "exact_replay") return replayedSend(builderRow, capacity(), actor, command, dependencies, input.signal);
-      if (builderState.state.pendingTurn || builderState.state.revision !== command.expectedRevision) return transient("preparation_unavailable");
+      if (!builderState.ok || builderState.state.conversationId !== ids.conversationId) return await transient("preparation_unavailable");
+      if (builderRow.outcome === "exact_replay") return await replayedSend(builderRow, capacity(), actor, command, dependencies, input.signal);
+      if (builderState.state.pendingTurn || builderState.state.revision !== command.expectedRevision) return await transient("preparation_unavailable");
       policy = parseExplorerPrivatePolicy(builderRow.policy_state);
       rememberedPolicy = retainKnownPolicy(rememberedPolicy, policy);
       const mode = selectExplorerSafetyRequestMode(policy, fallback);
-      if (mode === null || policy.status !== "known" || input.signal?.aborted) return transient("preparation_unavailable");
+      if (mode === null || policy.status !== "known" || input.signal?.aborted) return await transient("preparation_unavailable");
       const context = await beforeDeadline(reserveFrom(), () => dependencies.buildContext!({ actor, row: builderRow, state: builderState.state, command, ids, readiness, mode, signal: input.signal }));
       const request = parseExplorerSafetyReplyRequest(context.request);
       const authority = builderRow.authority_context;
-      if (!pinnedPolicyText(request.authorizedContext, readiness.configuration, mode) || request.invocationId !== ids.invocationId || request.sessionId !== ids.conversationId || request.contextSnapshotId !== ids.snapshotId ||
+      // Memory step 2: the same read that fed the builder decides whether the memory section must be there.
+      const memoryEvidence = explorerMemoryEvidenceOf(authority);
+      if (!pinnedPolicyText(request.authorizedContext, readiness.configuration, mode, memoryEvidence !== null) || request.invocationId !== ids.invocationId || request.sessionId !== ids.conversationId || request.contextSnapshotId !== ids.snapshotId ||
         authority === null || typeof authority !== "object" || Array.isArray(authority) || request.explorerId !== (authority as Record<string, unknown>).explorerId ||
         request.mode !== mode || request.classificationPolicyVersion !== readiness.modelPolicyVersion || request.fallbackPolicyVersion !== fallback.policyVersion ||
         request.instructionVersion !== readiness.configuration.instructionVersion || !/^AV3:[0-9A-F]{64}$/.test(context.evidence.p_authorization_version) ||
         context.evidence.p_prompt_version !== readiness.configuration.promptVersion || context.evidence.p_instruction_version !== readiness.configuration.instructionVersion ||
         context.evidence.p_policy_version !== readiness.configuration.globalPolicy.version || context.evidence.p_behavior_version !== readiness.configuration.roleBehavior.version ||
         context.evidence.p_crisis_version !== readiness.configuration.crisisBehavior.version || context.evidence.p_role_version !== readiness.configuration.roleVersion ||
-        input.signal?.aborted) return transient("preparation_unavailable");
+        input.signal?.aborted) return await transient("preparation_unavailable");
       // Prepare saves and counts the message, so it starts only while the time before the reserve covers its own
       // alarm plus a minimum reply window; otherwise the message is not saved, the Send is not counted and the typed
       // message is kept (what earlier steps stored stays, as for any refusal before prepare). Its
       // second alarm is the start of the reserve, so settlement always keeps the whole reserve.
       if (!(reserveFrom() - performance.now() >= EXPLORER_SEND_TIME_LIMITS.prepareAllowanceMilliseconds +
-        EXPLORER_SEND_TIME_LIMITS.minimumReplyMilliseconds)) return transient("preparation_unavailable");
+        EXPLORER_SEND_TIME_LIMITS.minimumReplyMilliseconds)) return await transient("preparation_unavailable");
       const prepareParameters: ExplorerPrivatePrepareParameters = { ...context.evidence, ...observationParameters, ...methodology,
         p_message_id: ids.messageId, p_snapshot_id: ids.snapshotId, p_invocation_id: ids.invocationId, p_body: command.body,
         p_context_serialization: request.authorizedContext, p_context_fingerprint_sha256: request.contextFingerprint, p_request_mode: mode,
         p_trusted_response_version: readiness.configuration.trustedResponses.version, p_resource_policy_version: readiness.resourcePolicyVersion,
-        p_expected_safety_version: policy.safetyVersion, p_model_name: readiness.modelName, p_reply_choice: command.replyChoice === true };
+        p_expected_safety_version: policy.safetyVersion, p_model_name: readiness.modelName, p_reply_choice: command.replyChoice === true,
+        // Memory step 2: the time zone and offset the browser sent with this Send, each only when present.
+        ...(command.timeZone === undefined ? {} : { p_time_zone: command.timeZone }),
+        ...(command.utcOffsetMinutes === undefined ? {} : { p_utc_offset_minutes: command.utcOffsetMinutes }) };
       const prepared = await beforeDeadline(reserveFrom(), () => dependencies.repository.prepare(prepareParameters));
       if (prepared.outcome === "exact_replay") {
         const replay = await dependencies.repository.read(actor, { operationId: command.operationId, fingerprint });
-        return replay.outcome === "exact_replay" ? replayedSend(replay, capacity(), actor, command, dependencies, input.signal)
-          : transient("preparation_unavailable");
+        return replay.outcome === "exact_replay" ? await replayedSend(replay, capacity(), actor, command, dependencies, input.signal)
+          : await transient("preparation_unavailable");
       }
       if (prepared.outcome === "paused") return await pausedAfterCheck(prepared.policy_state);
-      if (prepared.outcome !== "ok" || prepared.dispatch_permitted !== true) return transient("preparation_unavailable");
+      if (prepared.outcome !== "ok" || prepared.dispatch_permitted !== true) return await transient("preparation_unavailable");
       const currentPolicy = parseExplorerPrivatePolicy(prepared.policy_state);
       const preparedState = stateResult(prepared, true);
+      // Memory step 2, fix round (Paul's decision 4(2)): a context whose memory labels cannot fit their allowance is
+      // not sent. The message is already saved and the Send counted (prepare, above); no AI call is made, and the Send
+      // is settled below as a failed reply with the existing reason for a dispatch that was not admitted, so the
+      // Explorer gets the ordinary failed-reply text. Anything but an absent mark keeps the context from being sent.
+      const memoryLabelsFit = context.memoryLabelsOverAllowance === undefined;
       const dispatchAdmitted = currentPolicy.status === "known" && selectExplorerSafetyRequestMode(currentPolicy, fallback) === mode &&
-        preparedState.ok && preparedState.state.conversationId === ids.conversationId && preparedState.state.pendingTurn;
+        preparedState.ok && preparedState.state.conversationId === ids.conversationId && preparedState.state.pendingTurn &&
+        memoryLabelsFit;
       if (currentPolicy.status === "known") policy = currentPolicy;
       rememberedPolicy = retainKnownPolicy(rememberedPolicy, policy);
       // Dispatch observation and terminal persistence have separate try blocks:
@@ -1057,6 +1544,100 @@ export async function commandExplorerPrivateConversation(input: Readonly<{ comma
       const settledWaypointSuggestion = waypointOffer !== null ? null : waypointSuggestion;
       const waypointOfferDrop = unreadableWaypointOffer !== null && !typedAnswerSent && proposedWaypointSuggestion === null
         ? unreadableWaypointOffer : null;
+      // Memory step 2: the memory part rides on this one settlement. The floor is ordinaryExtras; the level gates
+      // are inside mapExplorerMemory (stops at every level of an ordinary reply, everything else below level 2).
+      // When the model's own classification raised the level to 3 or 4 or indicated a minor, ordinaryExtras is
+      // already false, so nothing is sent. Nothing surviving means the argument is omitted.
+      // Round 8 (Paul's case C): a request recognized under a misspelt memory field that could not be read is not
+      // lost silently. Where the memory part would otherwise have been saved (an ordinary saved reply and the
+      // memory section supplied), the Send is failed exactly like a failed saving step: the settlement is not
+      // called, and the result is the one a raised settlement gives. The Explorer's message, saved when the Send
+      // was prepared, stays, and the same prepared Send can be saved again.
+      // [Round 9 fix pass, on the last words above ("the same prepared Send can be saved again"):
+      // NOT TRUE AS BUILT: after such a failed Send the conversation cannot continue; held for Paul's decision
+      // (point 5).]
+      // Paul answered point 5 on 2026-12-03 with the four-case option, and closeRefusedTurn below is the app-side
+      // close. The database accepts that closing write since migration 20261204000000 (piece B1 of the failed-Send
+      // build plan). So the note in brackets no longer holds for these refusals: once the closing write has landed
+      // the conversation continues (the context builder accepts the read's two marks, piece B1), and since piece B4
+      // the Send's own result reports the closed turn after a fresh readiness check, so no Reload is needed. The
+      // same prepared Send is still never saved again: the Explorer sends again, as a new Send. The order between
+      // the warning and the other notices is piece B6 (explorerAssistanceWithMemoryRefused). Still to come, see
+      // section 6 of the plan: the further tests (B7) and the screen (C1).
+      // The time for the closing write is piece B5 (see closeRefusedTurn below).
+      const settlementUnconfirmed = (memoryRefused = false) => {
+        policy = safety.policyKnown ? { status: "known", restrictedLevel: safety.restrictedLevel, adultReflectionStopped: safety.adultReflectionStopped,
+          safetyVersion: policy.status === "known" ? policy.safetyVersion : 0 } : policy;
+        return transient("settlement_unconfirmed", "unconfirmed", false, memoryRefused);
+      };
+      // Round 9 (case C): the same for a request written in a memory section that the precedence rules discard
+      // (the parser's discardedRequest mark).
+      const observedMemory = observedModel?.observation?.memory;
+      const refusedBeforeSaving = ordinaryExtras && memoryEvidence !== null && ((observedMemory?.misspeltField === true &&
+          observedMemory.unreadableRequest === true) || observedMemory?.discardedRequest === true);
+      // Paul chose the four-case option on 2026-12-03. The app can close the turn as failed when one of the
+      // following refusals establishes that the reply was never saved.
+      //   (a) the app's own refusal above, before any saving step, of a request under a misspelt memory field
+      //       that cannot be read or kept, or of a request in a discarded memory section;
+      //   (b) the database refused the saving step with stop_ceiling or outstanding_unsaved, so it rolled back.
+      //       stop_ceiling enforces memory's stop limits. Any other failure to save a waiting stop request except
+      //       statement cancellation raises outstanding_unsaved. The repository reports both as "memory_refused".
+      //       Paul accepted closing even for a lock timeout or deadlock.
+      // The closing write is the existing saving step, called for the same prepared operation, with the model's
+      // safety assessment and NOTHING of the refused answer: no reply, no memory, no choices, no Compass and no
+      // Waypoint change. The closing write records the distinct reason "memory_refused".
+      // The database accepts it in the saving step and the table check since migration 20261204000000 (piece B1).
+      // The closing write is tried once, whatever it reports, and also when the caller has gone away meanwhile
+      // (otherwise the turn would wait for a repair). What the Explorer is told then follows the saved turn as a
+      // fresh read shows it, never the app's belief about that write (piece B4):
+      //   - The read carries the database's mark latestSendMemoryRefused and no turn waits: the turn is closed.
+      //     Readiness, message room and safety are checked again (the failed-reply path's recheck), and the result
+      //     carries the memory-refusal warning (assistance kind "memory_refused"), with the invitation to Send
+      //     again only when Send works. A closing write whose confirmation was lost ends here too.
+      //   - The read still shows the turn waiting (the write was undone, or has not landed yet): uncertain stays
+      //     waiting. The Explorer sees today's uncertain-outcome notice, the Guide is reported unavailable, and
+      //     the write is not tried again. If it lands later, the next read shows the closed turn and the warning.
+      //   - Safety facts that call for support or the adults-only wording come first (Paul's answer 1b,
+      //     2026-12-04); the warning then shows on the next read with room for it.
+      // The warning's words are Paul's, approved on 2026-12-14. The read sets the two marks the app uses
+      // (latestSendMemoryRefused and replayMemoryRefused) since migration 20261204000000. The order between the
+      // warning and the other notices is explorerAssistanceWithMemoryRefused (piece B6). Still to come: the
+      // further tests (B7) and the screen's handling of the new kind (C1).
+      const closing: ExplorerPrivateSettleParameters = { ...base(actor), p_conversation_id: ids.conversationId,
+        p_operation_id: command.operationId, p_status: "completed",
+        p_reply_message_id: null, p_reply_kind: "none", p_reply_body: null,
+        p_model_level: model?.level ?? null, p_model_minor_indicated: model?.minorIndicated ?? null,
+        p_protocol_version: EXPLORER_SAFETY_REPLY_PROTOCOL, p_request_mode: mode, p_configuration_fingerprint: readiness.configurationFingerprint,
+        p_fallback_policy_version: fallback.policyVersion, p_model_policy_version: readiness.modelPolicyVersion,
+        p_trusted_response_version: readiness.configuration.trustedResponses.version, p_resource_policy_version: readiness.resourcePolicyVersion,
+        p_fallback_level: fallback.classification.level, p_fallback_minor_indicated: fallback.classification.minorIndicated,
+        p_delivery_interested: terminalDeliveryInterested, p_attention_item_id: null, p_choices: null,
+        p_compass_suggestions: null, p_compass_responses: null, p_compass_topics: null,
+        p_waypoint_suggestion: null, p_waypoint_response: null, p_failure_reason: "memory_refused" };
+      // Time (piece B5; Paul's answer 1c of 2026-12-04, "Add the time"). The closing write runs under the Send's
+      // overall deadline like every other database step. The saving reserve (25 s since B5; it was 15 s) covers
+      // trusted rendering, a first saving step that uses its whole 10 s alarm and this write's whole 10 s alarm, so
+      // a refusal that arrives as late as the request ports allow still leaves this write its time. When the
+      // deadline has passed all the same (a stalled clock, or ports used without their alarms), the write is not
+      // sent, or is no longer waited for. The Send then answers without private state, with the failure assistance
+      // (support or adults-only when the safety facts call for it), and the turn stays as the database has it:
+      // waiting, or closed only if the write landed, which the next read shows with the warning.
+      // The reads and the readiness check after the write are not counted in the reserve. When the deadline passes
+      // during them the Send also answers without private state, with the failure assistance (support or
+      // adults-only when the safety facts call for it), and the next read shows the warning.
+      const closeRefusedTurn = async () => {
+        try { await dependencies.repository.settle(closing); }
+        catch { /* Undone, or its confirmation lost: the fresh read in the call below shows the saved turn as it is. */ }
+        return settlementUnconfirmed(true);
+      };
+      if (refusedBeforeSaving) return await closeRefusedTurn();
+      const memory = mapExplorerMemory({ authorizedContext: request.authorizedContext, evidence: memoryEvidence,
+        memory: observedModel?.observation?.memory,
+        // Round 3 (Paul's answer of 2026-11-18): memory does not wait for the time zone. The browser sends the zone
+        // and offset when it can tell them; without them the database still records every stop and saves a note
+        // with its local date marked unknown.
+        floor: ordinaryExtras, level: safety.currentLevel,
+        ...(dependencies.safeMemoryLabel === undefined ? {} : { safeLabel: dependencies.safeMemoryLabel }) });
       const settlement: ExplorerPrivateSettleParameters = { ...base(actor), p_conversation_id: ids.conversationId,
         p_operation_id: command.operationId, p_status: model !== null ? "completed" : terminalDeliveryInterested ? "failed" : "canceled",
         p_reply_message_id: replyKind === "none" ? null : ids.replyId, p_reply_kind: replyKind, p_reply_body: replyBody,
@@ -1071,21 +1652,23 @@ export async function commandExplorerPrivateConversation(input: Readonly<{ comma
         ...(waypointOffer === null ? {} : { p_waypoint_offer: waypointOffer }),
         ...(typedOfferAnswer === null ? {} : { p_waypoint_offer_response: typedOfferAnswer }),
         ...(waypointOfferDrop === null ? {} : { p_waypoint_offer_drop: waypointOfferDrop }),
+        ...(memory === null ? {} : { p_memory: memory }),
         p_failure_reason: replyKind !== "none" ? null : observedModel?.reason ?? (model === null
           ? dispatchAdmitted ? replyInTime ? "transport_failed" : "deadline" : "dispatch_not_admitted"
           : renderFailed ? "trusted_render_unavailable" : candidate.kind === "unusable" ? "invalid_response" : null) };
       let settled: ExplorerPrivateRpcRow;
       try { settled = await dependencies.repository.settle(settlement); }
-      catch { policy = safety.policyKnown ? { status: "known", restrictedLevel: safety.restrictedLevel, adultReflectionStopped: safety.adultReflectionStopped,
-        safetyVersion: policy.status === "known" ? policy.safetyVersion : 0 } : policy; return transient("settlement_unconfirmed", "unconfirmed"); }
-      if (!["ok", "exact_replay", "withheld"].includes(settled.outcome)) return transient("settlement_unconfirmed", "unconfirmed");
+      catch { return await settlementUnconfirmed(); }
+      // Case (b) above (Paul's four-case option, 2026-12-03): only for a saving step that carried memory.
+      if (settled.outcome === "memory_refused" && memory !== null) return await closeRefusedTurn();
+      if (!["ok", "exact_replay", "withheld"].includes(settled.outcome)) return await transient("settlement_unconfirmed", "unconfirmed");
       policy = parseExplorerPrivatePolicy(settled.policy_state);
       rememberedPolicy = retainKnownPolicy(rememberedPolicy, policy);
       if (!deliveryInterested || input.signal?.aborted) return failed();
       const completed = stateResult(settled, capacity());
       if (settled.saved_reply === true && completed.ok) return Object.freeze({ result: completed, assistance: null });
       // Withheld prose reflects a current persistence/safety gate, not a failed reply.
-      return transient(renderFailed ? "trusted_render_unavailable" : "preparation_unavailable", "failed",
+      return await transient(renderFailed ? "trusted_render_unavailable" : "preparation_unavailable", "failed",
         settled.outcome !== "withheld" && settlement.p_failure_reason !== null);
     } catch { return transient("preparation_unavailable"); }
   } catch { return failed(); }

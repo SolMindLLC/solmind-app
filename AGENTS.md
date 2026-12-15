@@ -27,6 +27,105 @@ characters, SHA-256 8861D306AA662072D5DB004D3137A6CE2DFF69E6660B9905FBB28430E9B5
 20261116-of1. explorerCard3AnswerInstructions.test.ts checks each sentence once, between its neighbors, in both texts.
 Change these words only with Paul's approval of the new words.
 
+## 2026-11-18 - Memory, step 2: saving during ordinary replies
+
+Built from the look-ahead brief revision 4 and Paul's decisions of 2026-11-17
+(Validation_Workspaces/Decision_Record_2026-11-17.md: the memory instructions
+in exact words at 18:21:56 CST, the seven choices at 18:19:30 CST, the
+exclusion details, step 2's design questions, and the counter at 18:23:18
+CST). One migration,
+supabase/migrations/20261118000000_explorer_memory_saving.sql. No screen, no
+switch, no quiet line, no change to the conversation-state JSON, no
+safety-event table. Rules to preserve:
+
+- Memory rides on the ordinary reply's settlement. The model's optional
+  `memory` part becomes argument 32, `p_memory`, of
+  public.solmind_settle_explorer_conversation_turn_v4, in the intent hash only
+  when not null. There is still no public memory function and no SECURITY
+  DEFINER memory function.
+- Three gates, each in TypeScript, in the settlement and in the database
+  functions. The floor for everything: the reply was saved, is ordinary, the
+  mode is classification_and_reply, delivery is interested, the re-read state
+  is unrestricted with no adults-only stop, the conversation is enrolled, and
+  the Send has its time zone and offset stored (a Send without both keeps its
+  reply and writes no memory). Explicit "don't use that", "not now" and "stop
+  asking me things like that" need only the floor, so they are recorded at
+  level 2 too, and so is the answer that confirms an unclear stop. New notes and changes to notes also need a level
+  below 2. A question the Virtual Guide raises is never recorded at level 2 or
+  above. The level is the higher of the phrase-check level and the model's.
+- A memory refusal, defect or time limit during memory work does not lose the
+  reply. Stops and confirming answers are applied first, in their own outer
+  block, so a defect in a note can never undo a stop; notes and the other
+  changes follow in a second block. Each change runs in its own block that
+  catches only solmind_explorer_memory_ errors, returned outcomes are read,
+  and a change that depends on a failed earlier change is skipped. A time
+  budget stops starting new changes after 3 seconds, and each outer block has
+  a handler that names query_canceled (WHEN OTHERS does not catch it). A limit
+  that strikes in the settlement outside the memory work can still lose the
+  reply, as before. Caps: 3 notes, 3 stops, 3 other changes per reply.
+- stopIndex counts the changes whose kind is a stop kind, in order, recorded
+  or not, so a question may stand before the stop it is about.
+- Every identity in `p_memory` must be among the Send's context source ids;
+  the model never supplies new ids, dates or pinned places. Places are pinned
+  in SQL, in Unicode code points, only on a match ignoring spacing and
+  punctuation.
+- An answer counts only when it names the question saved by the Send whose
+  reply directly precedes the current message. Silence changes nothing; a
+  pending clarification never expires and its likeliest notes stay unused.
+- Stops ("not now", non-use, pending clarification, and the question stop
+  `stop_questions`, which lasts for the conversation and is not lifted in step
+  2) are conversation-scoped append-only rows with a fixed number (`s<n>`) and a recognition label of at
+  most 80 characters. Every open stop is supplied for the whole conversation;
+  none is ever dropped. Labels are counted offline with gpt-tokenizer exactly
+  4.1.0 (`gpt-tokenizer/encoding/o200k_base` only) against 1,000 tokens and
+  shortened to equal shares when needed. A context that cannot fit them is
+  never sent to the AI: prepare saves the message, no AI call is made, and the
+  Send is settled as failed (`dispatch_not_admitted`), an ordinary failed
+  reply. Agreement of the counter with the provider is unverified.
+- A pending clarification lists its candidates (ids and source references, no
+  text). A confirming answer may choose among them (`pointIds`) or name a
+  supplied Compass topic (`compassTopicId`); the pending stop is replaced in
+  one call, and candidates not chosen become usable again.
+- Stopped passages: a note may not be saved or corrected onto a source passage
+  of a note under non-use or of a pending candidate, and an existing note that
+  shares such a passage is unusable while the stop holds. An unpinned source
+  counts as the whole message.
+- The level-2 sources gate (between the LEVEL2_SOURCES_GATE markers in the
+  migration and the test): an Explorer message whose Send was classified
+  level 2 or higher is refused as the source of a note, a correction or a
+  dated note. It is a write gate only; nothing from
+  ai.explorer_safety_evidence is stored in memory or given out. Awaiting
+  Paul's confirmation when this note was written; removable as one part.
+- The `memoryContext` section is supplied only in classification_and_reply
+  mode for an enrolled, usable conversation, and
+  ai.solmind_inspect_explorer_context_v3 rebuilds it and refuses any
+  difference. Non-use material appears only as its label. Safety-event data
+  never appears.
+- Memory saved before an adults-only stop is excluded too (Paul, 2026-11-17):
+  ai.solmind_memory_conversation_usable_v1. A topic-wide "don't use that" also
+  covers the narrower linked topics. Non-use fails closed.
+- public.solmind_ensure_explorer_conversation_v3 enrols each conversation it
+  creates, guarded so it cannot lose the Send; a reused conversation is never
+  enrolled. The Send records the Explorer's time zone and offset
+  (`p_time_zone`, `p_utc_offset_minutes` on prepare), never changed later.
+- Sentences 19, 20, 21, 22, 23 and 26 of the approved memory instructions are
+  held in an unsent constant until step 3. Later offers are not recorded in
+  step 2. Step 3 must add the built-from list to the `correct` shape.
+- Paul approved in exact words the role-text sentence describing the memory
+  part, the matching request instructions and sentence 27's fixed sentence of
+  options on 2026-11-18 (WORDING_FOR_PAUL_DRAFT.md beside the build), and on
+  2026-12-14 the corrected reporting sentence, the instruction for outstanding
+  requests (M4), the replacement label "Unnamed", the replacement counter test
+  and the words after a reply that could not be saved (MEMORY_WORDS_FOR_PAUL.md).
+
+The pgTAP proof is supabase/tests/explorer_memory_saving_test.sql,
+explorer_memory_joint_test.sql (the two sides together: it embeds golden texts
+built by the real TypeScript builder and mapper, from
+src/lib/solmind/virtual-guide/__tests__/fixtures/memoryJoint.*.json; a unit
+test fails if the two drift apart; after a change to either side run
+build_ts make_joint_fixtures and build_sql make_joint again) and
+explorer_memory_saving_concurrency_test.sql for the two-connection race.
+
 ## 2026-11-17 - Memory, step 1: the private records (database only)
 
 Paul, 2026-11-17 13:31:58 CST: "You can build memory first, then compass,
@@ -553,11 +652,12 @@ seconds, so a Send within every step limit could be shown as unconfirmed
 per model (a default, 60 seconds, and no per-model entries yet);
 `openAiReplyLimitMilliseconds` picks it. `EXPLORER_SEND_TIME_LIMITS` in
 `explorerSafetyReplyContract.ts` holds the setup allowance (25 seconds), the
-saving reserve (15 seconds), the prepare allowance (10 seconds, at least the
+saving reserve (25 seconds since 2026-12-04, see the paragraph on piece B5
+below; 15 seconds before), the prepare allowance (10 seconds, at least the
 prepare port's own limit), the minimum reply window (15 seconds), the ceiling (120
 seconds) and the screen's margin (10 seconds); `explorerSendDeadlineMilliseconds`
-gives setup plus reply plus reserve, never more than the ceiling (100 seconds for
-Luna). The commands route takes `performance.now()` before it reads the message
+gives setup plus reply plus reserve, never more than the ceiling (110 seconds for
+Luna; 100 seconds before 2026-12-04). The commands route takes `performance.now()` before it reads the message
 and passes it as `receivedAt`, so a Send's clock starts when the server receives
 the request (a missing, non-finite or future reading falls back to the
 composition's own clock). In `explorerPrivateConversationComposition.ts` the
@@ -580,15 +680,33 @@ as failed with the existing reason `deadline`. Safety markers and trusted
 rendering keep only their own one- and two-second alarms, so a marker is still
 attempted after the deadline (at most about one second past it). The other
 commands are unchanged. Every step keeps its own alarm
-(`explorerPrivateRequestBudgets.ts`; a test checks prepare's and settlement's fit
-the prepare allowance and the reserve); racing a step only stops waiting and
+(`explorerPrivateRequestBudgets.ts`; a test checks that prepare's fits the prepare
+allowance, and that trusted rendering plus two settlements fit the reserve);
+racing a step only stops waiting and
 proves no remote stop. Known limits: a hosting platform or proxy whose response
 limit is under 130 seconds would cut a slow Send before the screen's wait ends;
 the local demo has none, and hosting must allow at least that long. Time before
 the route's first line is outside the server's clock: the demo runs under
 `next dev`, where the first request after a start compiles the route; at Luna's
-limits with the step alarms the server answers by about 101 seconds, leaving
-about 29 seconds of the screen's wait for that.
+limits with the step alarms the server answers by about 111 seconds, leaving
+about 19 seconds of the screen's wait for that (101 and 29 seconds before
+2026-12-04).
+
+Since 2026-12-04 the saving reserve is 25 seconds (Paul's answer 1c, "Add the
+time", decision record of 2026-12-04; failed-Send build, piece B5). A reply the
+database refuses for memory needs two saving steps, the refused one and the
+closing write that records the turn as failed with the reason `memory_refused`.
+The reserve holds trusted rendering (2 seconds) and both saving steps at their
+whole 10-second alarms, so a refusal that arrives as late as the ports allow
+still leaves the closing write its time. Setup, prepare and the reply end when
+they did before (the reply 85 seconds after the Send starts, for Luna); the
+overall deadline moved, and with it the bound on the first readiness check (95
+seconds, from 105 seconds; no effect with the request alarms). The reads and the
+readiness check after the closing write are not counted in the reserve: if the
+deadline passes during them, or before the closing write is sent, the Send
+answers without private state, with the failure assistance (support or
+adults-only when the safety facts call for it), and the next read shows the turn
+as the database has it (closed, with the warning, only if the write landed).
 
 `src/lib/solmind/explorerSendScreenLimit.ts` holds the screen's wait for a Send,
 130 seconds (the ceiling plus the margin; repeated there because the contract is
@@ -772,8 +890,20 @@ independently of Send gates. The initial title receives focus; later step
 changes use one live announcement and retain focus on the chosen topic or
 Next/Finish control. Closing restores the opener. "Back to the conversation"
 replaces the tour's "Let's begin" control; the related sentence is draft copy
-for Paul's wording read. Only reply_failed omits the temporary-assistance
-footer; critical assistance keeps its existing handling.
+for Paul's wording read. reply_failed and paused omit the temporary-assistance
+footer (and, since 2026-12-04, memory_refused; see below); critical assistance
+keeps its existing handling.
+
+Since 2026-12-04 (failed-Send build, piece C1; Paul's answers 1a and 1b,
+decision record of 2026-12-04) the memory-refusal warning (`memory_refused`)
+also omits that footer, as `paused` does. `ExplorerConversation.tsx` keeps the
+warning from a page-open read or a Reload, as it keeps `paused`; the server
+decides which notice a read carries (a pause first). A command other than
+Send leaves the warning on screen: when its confirmed answer carries no notice
+and the conversation has not ended and no turn waits, the warning stays, as
+the plain warning (without "To try again, choose Send."); any other answer
+clears it, as before. A Send clears it at its start. A Send started by a
+button shows `EXPLORER_MEMORY_REFUSED_BUTTON_NOTE` in place of the invitation.
 
 A deliberate retry remains a new counted Send and saves the Explorer's line
 again. Prepare already saved the original line, and failure retains both it

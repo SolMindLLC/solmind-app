@@ -1,0 +1,22 @@
+{
+ "compassEvidence": [
+  {
+   "id": "f4a10000-0000-4000-8000-000000000701",
+   "label": "Sadness about my dog",
+   "pointId": null,
+   "supportingMessageIds": [
+    "f4a10000-0000-4000-8000-000000013011"
+   ]
+  },
+  {
+   "id": "f4a10000-0000-4000-8000-000000000702",
+   "label": "My cat",
+   "pointId": null,
+   "supportingMessageIds": [
+    "f4a10000-0000-4000-8000-000000013011"
+   ]
+  }
+ ],
+ "intakeResponseSetId": "f4a10000-0000-4000-8000-000000000052",
+ "methodologyContextPackVersionId": "f4a10000-0000-4000-8000-000000001001"
+}

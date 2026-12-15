@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConnectedConversationActions } from "../ExplorerConversationConnectedScreen";
 import type { ExplorerConversationState } from "../../../lib/solmind/explorerConversationContract";
+import { readExplorerSendTimeZone } from "../../../lib/solmind/explorerConversationContract";
 import { EXPLORER_FAILED_REPLY_BUTTON_NOTE, EXPLORER_PRIVATE_RESPONSE_VERSION } from "../../../lib/solmind/explorerPrivateConversationResponse";
 import { EXPLORER_FAILED_REPLY_RETRY_DRAFT } from "../../../lib/solmind/virtual-guide/explorerPrivateConversationComposition";
 import { ExplorerConversation } from "../ExplorerConversation";
@@ -149,7 +150,7 @@ describe("Tapped reply choice Send ownership", () => {
     f.actions.onReplyChoice(label);
     expect(f.fetch).toHaveBeenCalledOnce();
     expect(JSON.parse(f.fetch.mock.calls[0][1]!.body as string)).toEqual({
-      kind: "send", body: label, replyChoice: true, operationId: expect.any(String), expectedRevision: 3,
+      kind: "send", ...readExplorerSendTimeZone(), body: label, replyChoice: true, operationId: expect.any(String), expectedRevision: 3,
     });
     expect(f.fetch.mock.calls[0][0]).toBe("/explorer/conversation/commands");
   });
@@ -283,7 +284,7 @@ describe("S7a Waypoint draft reply command ownership", () => {
     expect(first).toEqual({ kind: "respond_waypoint_draft", draftId: WAYPOINT_DRAFT.id,
       response, operationId: expect.any(String), expectedRevision: 3 });
     const second = JSON.parse(f.fetch.mock.calls[1][1]!.body as string);
-    expect(second).toEqual({ kind: "send", expectedRevision: 4, operationId: expect.any(String),
+    expect(second).toEqual({ kind: "send", ...readExplorerSendTimeZone(), expectedRevision: 4, operationId: expect.any(String),
       body: `${response === "right" ? "That's right" : response === "close" ? "Close, not quite" : "That's not it"}: "${WAYPOINT_DRAFT.title}"` });
     expect(second.operationId).not.toBe(first.operationId);
     expect(f.fetch.mock.calls.filter(call => JSON.parse(call[1]!.body as string).kind === "send")).toHaveLength(1);
@@ -360,7 +361,7 @@ describe("Confirmed That\'s right follow-up for Waypoint drafts", () => {
     expect(f.fetch).toHaveBeenCalledTimes(2);
     const commands = f.fetch.mock.calls.map(call => JSON.parse(call[1]!.body as string));
     expect(commands[0]).toMatchObject({ ...intent, expectedRevision: 3 });
-    expect(commands[1]).toEqual({ kind: "send", expectedRevision: 4, operationId: expect.any(String),
+    expect(commands[1]).toEqual({ kind: "send", ...readExplorerSendTimeZone(), expectedRevision: 4, operationId: expect.any(String),
       body: `That's right: "${WAYPOINT_DRAFT.title}"` });
     expect(commands[1].operationId).not.toBe(commands[0].operationId);
     expect(commands.filter(command => command.kind === "send")).toHaveLength(1);

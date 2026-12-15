@@ -4,12 +4,12 @@ import { parseOpenAiModelName } from "./openAiModelConfiguration";
 import { parseExplorerPrivateConfigurationCandidate, type ExplorerPrivateConfigurationCandidate } from "./explorerPrivateConfiguration";
 import { adaptPrivateGovernedExplorerContextBuilder, type ExplorerPrivateConversationDependencies,
   type ExplorerPrivateOperationalReadiness, type ExplorerPrivateConversationRepository } from "./explorerPrivateConversationComposition";
-import { createPrivateGovernedExplorerConversationContextBuilder } from "./explorerConversationContext";
+import { createPrivateGovernedExplorerConversationContextBuilder, type ExplorerMemoryLabelFitter } from "./explorerConversationContext";
 import { parseEffectiveMethodologyScope, parseEffectiveMethodologySelection,
   type EffectiveMethodologyScope, type EffectiveMethodologySource } from "./effectiveMethodologyContext";
 
 // The send-capacity check is the local daily test allowance's, not a governed capability.
-type Capabilities = Required<Omit<ExplorerPrivateConversationDependencies, "authenticate" | "repository" | "sendCapacityAvailable">>;
+type Capabilities = Required<Omit<ExplorerPrivateConversationDependencies, "authenticate" | "repository" | "sendCapacityAvailable" | "safeMemoryLabel">>;
 const FAILURE = "explorer_private_governed_capabilities_unavailable";
 const SHA = /^[0-9A-F]{64}$/;
 /**
@@ -26,6 +26,9 @@ export function createExplorerPrivateGovernedCapabilities(input: Readonly<{
   provider: NonNullable<ExplorerPrivateConversationDependencies["provider"]>;
   renderer: NonNullable<ExplorerPrivateConversationDependencies["renderer"]>;
   operationalSignal: NonNullable<ExplorerPrivateConversationDependencies["operationalSignal"]>;
+  // Memory step 2: the token counter for memory's recognition labels (explorerMemoryTokenCount.ts), supplied by the
+  // server composition. Without it a conversation with memory evidence gets no context, so its Send is not dispatched.
+  fitMemoryLabels?: ExplorerMemoryLabelFitter;
 }>): Capabilities {
   const configuration = parseExplorerPrivateConfigurationCandidate(input.configuration);
   const modelName = parseOpenAiModelName(input.modelName);
@@ -48,7 +51,8 @@ export function createExplorerPrivateGovernedCapabilities(input: Readonly<{
     acceptanceReceiptSha256, sourceVerificationReceiptSha256, resourceVerificationReceiptSha256,
     rendererVerificationReceiptSha256, signalVerificationReceiptSha256, modelPolicyVersion, resourcePolicyVersion, modelName })).digest("hex").toUpperCase();
   const builder = createPrivateGovernedExplorerConversationContextBuilder({ repository: { read: input.repository.read },
-    packId, expectedScope, methodologySource, configuration: {
+    packId, expectedScope, methodologySource,
+    ...(typeof input.fitMemoryLabels === "function" ? { fitMemoryLabels: input.fitMemoryLabels } : {}), configuration: {
       promptVersion: configuration.promptVersion, instructionVersion: configuration.instructionVersion, roleVersion: configuration.roleVersion,
       globalPolicy: { version: configuration.globalPolicy.version, text: configuration.globalPolicy.text },
       roleBehavior: { version: configuration.roleBehavior.version, text: configuration.roleBehavior.text },

@@ -1,0 +1,126 @@
+{
+ "messages": [
+  {
+   "id": "f4a10000-0000-4000-8000-000000013141",
+   "body": "Message 314 of the joint conversation. The garden is quiet today.",
+   "role": "explorer"
+  },
+  {
+   "id": "f4a10000-0000-4000-8000-000000013145",
+   "body": "Synthetic saved reply.",
+   "role": "virtualGuide"
+  },
+  {
+   "id": "f4a10000-0000-4000-8000-000000013151",
+   "body": "Message 315 of the joint conversation. The garden is quiet today.",
+   "role": "explorer"
+  },
+  {
+   "id": "f4a10000-0000-4000-8000-000000013155",
+   "body": "Synthetic saved reply.",
+   "role": "virtualGuide"
+  },
+  {
+   "id": "f4a10000-0000-4000-8000-000000013161",
+   "body": "Message 316 of the joint conversation. The garden is quiet today.",
+   "role": "explorer"
+  },
+  {
+   "id": "f4a10000-0000-4000-8000-000000013165",
+   "body": "Synthetic saved reply.",
+   "role": "virtualGuide"
+  },
+  {
+   "id": "f4a10000-0000-4000-8000-000000013171",
+   "body": "Message 317 of the joint conversation. The garden is quiet today.",
+   "role": "explorer"
+  },
+  {
+   "id": "f4a10000-0000-4000-8000-000000013175",
+   "body": "Synthetic saved reply.",
+   "role": "virtualGuide"
+  },
+  {
+   "id": "f4a10000-0000-4000-8000-000000013181",
+   "body": "Message 318 of the joint conversation. The garden is quiet today.",
+   "role": "explorer"
+  },
+  {
+   "id": "f4a10000-0000-4000-8000-000000013185",
+   "body": "Synthetic saved reply.",
+   "role": "virtualGuide"
+  },
+  {
+   "id": "f4a10000-0000-4000-8000-000000013191",
+   "body": "Message 319 of the joint conversation. The garden is quiet today.",
+   "role": "explorer"
+  },
+  {
+   "id": "f4a10000-0000-4000-8000-000000013195",
+   "body": "Synthetic saved reply.",
+   "role": "virtualGuide"
+  },
+  {
+   "id": "f4a10000-0000-4000-8000-000000013201",
+   "body": "Message 320 of the joint conversation. The garden is quiet today.",
+   "role": "explorer"
+  },
+  {
+   "id": "f4a10000-0000-4000-8000-000000013205",
+   "body": "Synthetic saved reply.",
+   "role": "virtualGuide"
+  },
+  {
+   "id": "f4a10000-0000-4000-8000-000000013211",
+   "body": "Message 321 of the joint conversation. The garden is quiet today.",
+   "role": "explorer"
+  },
+  {
+   "id": "f4a10000-0000-4000-8000-000000013215",
+   "body": "Synthetic saved reply.",
+   "role": "virtualGuide"
+  },
+  {
+   "id": "f4a10000-0000-4000-8000-000000013221",
+   "body": "Message 322 of the joint conversation. The garden is quiet today.",
+   "role": "explorer"
+  },
+  {
+   "id": "f4a10000-0000-4000-8000-000000013225",
+   "body": "Synthetic saved reply.",
+   "role": "virtualGuide"
+  },
+  {
+   "id": "f4a10000-0000-4000-8000-000000013231",
+   "body": "Message 323 of the joint conversation. The garden is quiet today.",
+   "role": "explorer"
+  },
+  {
+   "id": "f4a10000-0000-4000-8000-000000013235",
+   "body": "Synthetic saved reply.",
+   "role": "virtualGuide"
+  },
+  {
+   "id": "f4a10000-0000-4000-8000-000000013241",
+   "body": "Message 324 of the joint conversation. The garden is quiet today.",
+   "role": "explorer"
+  },
+  {
+   "id": "f4a10000-0000-4000-8000-000000013245",
+   "body": "Synthetic saved reply.",
+   "role": "virtualGuide"
+  },
+  {
+   "id": "f4a10000-0000-4000-8000-000000013251",
+   "body": "Please do not use that hobby thing.",
+   "role": "explorer"
+  },
+  {
+   "id": "f4a10000-0000-4000-8000-000000013255",
+   "body": "Synthetic saved reply.",
+   "role": "virtualGuide"
+  }
+ ],
+ "nextMessageId": "f4a10000-0000-4000-8000-000000013261",
+ "nextMessageBody": "Only the cooking, not the swimming. And my garden is doing well this year."
+}

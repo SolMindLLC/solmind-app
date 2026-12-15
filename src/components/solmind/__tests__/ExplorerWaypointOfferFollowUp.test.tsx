@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConnectedConversationActions } from "../ExplorerConversationConnectedScreen";
 import type { ExplorerConversationState, ExplorerConversationWaypointOffer,
   ExplorerWaypointOfferOperationResult } from "../../../lib/solmind/explorerConversationContract";
+import { readExplorerSendTimeZone } from "../../../lib/solmind/explorerConversationContract";
 import { EXPLORER_PRIVATE_RESPONSE_VERSION } from "../../../lib/solmind/explorerPrivateConversationResponse";
 import { EXPLORER_FAILED_REPLY_RETRY_DRAFT } from "../../../lib/solmind/virtual-guide/explorerPrivateConversationComposition";
 import { ExplorerConversation } from "../ExplorerConversation";
@@ -159,7 +160,7 @@ async function play({ before, intent, answered, result, mode }: Play) {
 }
 function expectFollowUp(played: Awaited<ReturnType<typeof play>>, response: Answer, title: string, revision: number) {
   expect(played.commands).toHaveLength(played.answersSent + 1);
-  expect(played.sends).toEqual([{ kind: "send", body: `${LABELS[response]}: "${title}"`, operationId: expect.any(String), expectedRevision: revision }]);
+  expect(played.sends).toEqual([{ kind: "send", ...readExplorerSendTimeZone(), body: `${LABELS[response]}: "${title}"`, operationId: expect.any(String), expectedRevision: revision }]);
   expect(played.sends[0].operationId).not.toBe(played.commands[0].operationId);
 }
 function expectNoFollowUp(played: Awaited<ReturnType<typeof play>>) {

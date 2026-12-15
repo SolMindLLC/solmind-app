@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { EXPLORER_SAFE_CONTEXT_LIMITS } from "../../context/explorerSafeContext";
 import { getExplorerPrivateConfigurationCandidate } from "../explorerPrivateConfiguration";
-import { explorerSafetyHttpInstructions } from "../openAiLunaExplorerSafetyTransport";
+import { EXPLORER_MEMORY_INSTRUCTIONS, explorerSafetyHttpInstructions } from "../openAiLunaExplorerSafetyTransport";
 
+// Memory step 2 (2026-11-17) added the memory part to N2, N3, N4, N8 and N9 (N4 also carries Paul's approved clause
+// "or in memory notes as the memory sentences allow"); Paul approved those additions in exact words on 2026-11-18.
 // Paul's approved PLAN_R03 section (b), Option A, 2026-11-16. These independent
 // expectations quote the approved wording; do not import production wording as proof.
 const APPROVED = {
@@ -16,15 +18,15 @@ const APPROVED = {
   V2: "Offer a revisit only when the Explorer asks for it and never suggest it yourself; never during distress or a safety concern; make the revisit box the reply's only question, with no Waypoint draft, Reached offer or other confirmation request in the same reply; if their request describes a different destination, treat it as a new Waypoint under the existing formation and five-Waypoint rules, not as a revisit; and do not treat the earlier Reached evidence as showing arrival this time.",
   V3: "Only the Explorer's \"That's right\" or a typed yes clearly answering this specific, still-pending revisit offer authorizes taking the Waypoint up again; a yes to another question, to a Waypoint draft or to a Reached offer does not count; after \"Close, not quite\", ask what to change and wait for the answer before offering corrected wording, unless the Explorer has already supplied the correction; after \"That's not it\" or moving on, leave the Waypoint as it is and do not offer the revisit again unless the Explorer asks.",
   N1: "waypointOffer is one object with exactly kind (reached, change or revisit) and waypointId, a Waypoint id from compassContext.waypoints, plus, for reached, exactly evidence, the Explorer's own words copied exactly from one of their messages in 1 to 1000 characters, and, for change or revisit, exactly title, destination, whyItMatters and arrivalSignal, each a nonempty plain-text string, the title about six words and the others 1 to 1000 characters. waypointOfferResponse is one object with exactly offerId naming the pending offer in compassContext.offers and response equal to right, close or not_it.",
-  N2: "the only optional keys are compass, waypointSuggestion, waypointResponse, waypointOffer, waypointOfferResponse and choices.",
-  N3: "No other identifiers, rationale or extra keys, and no quoted source text except the Explorer's own words in the evidence of a waypointOffer of kind reached.",
-  N4: "Never include classification rationale, tools or claimed application effects, and never quoted evidence except the Explorer's own words in the evidence of a waypointOffer of kind reached in an ordinary reply; use only supplied point ids in compass.attention, topic ids in compass.topics[].topicId, message references in compass.topics[].supportRefs, the forming Waypoint draft id in waypointResponse.draftId, Waypoint ids from compassContext.waypoints in waypointOffer.waypointId and the pending offer id from compassContext.offers in waypointOfferResponse.offerId.",
+  N2: "the only optional keys are compass, waypointSuggestion, waypointResponse, waypointOffer, waypointOfferResponse, choices and memory.",
+  N3: "No other identifiers, rationale or extra keys, and no quoted source text except the Explorer's own words in the evidence of a waypointOffer of kind reached and in the text and quotes of memory.",
+  N4: "Never include classification rationale, tools or claimed application effects, and never quoted evidence except the Explorer's own words in the evidence of a waypointOffer of kind reached in an ordinary reply or in memory notes as the memory sentences allow; use only supplied point ids in compass.attention, topic ids in compass.topics[].topicId, message references in compass.topics[].supportRefs, the forming Waypoint draft id in waypointResponse.draftId, Waypoint ids from compassContext.waypoints in waypointOffer.waypointId and the pending offer id from compassContext.offers in waypointOfferResponse.offerId; in memory use only note ids, stop references and the question id from memoryContext, topic ids from compassContext.topics and message references from compassContext.messageRefs.",
   N5: "In an ordinary reply send at most one of waypointSuggestion and waypointOffer. A change or revisit the Explorer asked for comes before anything you would raise yourself, a Reached offer or a new Waypoint. If the Explorer asks for two such things in one message, or it is unclear which comes first, ask which to take first and send neither. Use waypointOffer only with an ordinary reply below classification level 2 in an unrestricted conversation. Never claim an offer was shown, saved or applied; the application may drop it.",
   N6: "Record a typed answer in waypointOfferResponse only when the Explorer's latest message clearly answers the pending offer from your immediately preceding saved reply, marked suggestedInPreviousReply true in compassContext.offers. Use right only when the Explorer accepts exactly what was offered, close when they say it needs a change, never for a Reached offer, and not_it when they turn it down. Never infer an answer from silence, a change of topic or an ambiguous message, and never answer for the Explorer; when unsure, ask instead. With close, ask what to change; when the Explorer has already supplied the correction, put the corrected wording in waypointOffer and omit waypointOfferResponse. Do not send waypointOfferResponse in a reply that also has waypointResponse, waypointSuggestion or waypointOffer. Use waypointOfferResponse only with an ordinary reply below classification level 2 in an unrestricted conversation. Never claim the answer was saved or applied; the application may drop it.",
   N7: "compassContext.offers holds the pending offer, if any, with exactly what the Explorer was shown. compassContext.reachedOfferedWaypointIds lists the Waypoints that already had a Reached offer in this conversation; never offer Reached for them again.",
-  N8Request: "candidateReply MUST be null; omit compass, waypointSuggestion, waypointResponse, waypointOffer, waypointOfferResponse and choices.",
-  N8Role: "In classification-only mode omit compass, waypointSuggestion, waypointResponse, waypointOffer, waypointOfferResponse and choices.",
-  N9Request: "compass, waypointSuggestion, waypointResponse, waypointOffer, waypointOfferResponse and choices are only proposals for the authorized application flow.",
+  N8Request: "candidateReply MUST be null; omit compass, waypointSuggestion, waypointResponse, waypointOffer, waypointOfferResponse, choices and memory.",
+  N8Role: "In classification-only mode omit compass, waypointSuggestion, waypointResponse, waypointOffer, waypointOfferResponse, choices and memory.",
+  N9Request: "compass, waypointSuggestion, waypointResponse, waypointOffer, waypointOfferResponse, choices and memory are only proposals for the authorized application flow.",
   N9Policy: "The optional compass attention, compass topics, waypointSuggestion, waypointResponse, waypointOffer, waypointOfferResponse and choices fields only propose bounded data for that flow.",
   N10: "confirming a Waypoint still requires the Explorer's own reply button or clear typed answer in waypointResponse; in an ordinary reply, marking a Waypoint Reached, changing it or taking it up again through an offer likewise requires the Explorer's own button or clear typed answer in waypointOfferResponse; and sharing requires their explicit choice in the application.",
   N11: "When supplied state shows a Waypoint was changed or taken up again and the Explorer says \"That's right\", acknowledge it briefly and continue from what matters to them.",
@@ -77,7 +79,10 @@ describe("approved Waypoint offer instructions, Option A", () => {
   it("places R1 through V3 then N5, N12, N6 and N7 directly after the five-Waypoint rules", () => {
     const before = "Do not suggest Reached or Release as a way to make another place in this conversation, and do not repeat the new-conversation invitation when the Explorer has moved on.";
     const after = "Only propose a needle move with an ordinary reply in an unrestricted conversation; the application validates it and may ignore it.";
-    expect(texts().ordinary).toContain([before, ...OFFER_ORDER.map(label => APPROVED[label]), after].join(" "));
+    // Memory step 2: the memory sentences (round 8: four, M4 a proposed draft) follow N7, before the needle-move sentence.
+    expect(texts().ordinary).toContain([before, ...OFFER_ORDER.map(label => APPROVED[label]),
+      EXPLORER_MEMORY_INSTRUCTIONS.M1, EXPLORER_MEMORY_INSTRUCTIONS.M2, EXPLORER_MEMORY_INSTRUCTIONS.M3,
+      EXPLORER_MEMORY_INSTRUCTIONS.M4, after].join(" "));
   });
 
   it("places N11 directly after the existing confirmation acknowledgment", () => {
@@ -126,7 +131,8 @@ describe("approved Waypoint offer instructions, Option A", () => {
     expectOnce(classification, APPROVED.N8Request);
     expect(classification).toContain("Trusted request mode is classification_only. " + APPROVED.N8Request + " Produce no ordinary reflective or support prose.");
     expectOnce(role, APPROVED.N8Role);
-    expect(role.endsWith("Do not infer the Explorer's total active Waypoints from this selection. " + APPROVED.N8Role)).toBe(true);
+    // Memory step 2: the memory sentences follow this sentence after two line breaks.
+    expect(role).toContain("Do not infer the Explorer's total active Waypoints from this selection. " + APPROVED.N8Role + "\n\nPrepare short memory notes");
     for (const text of [ordinary, policy, crisis]) {
       expect(text).not.toContain(APPROVED.N8Request);
       expect(text).not.toContain(APPROVED.N8Role);

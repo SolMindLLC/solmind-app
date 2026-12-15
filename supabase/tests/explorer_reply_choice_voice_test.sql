@@ -233,7 +233,7 @@ create function pg_temp.compass_source_ids() returns uuid[] language sql stable 
     union all select topic_id from ai.explorer_compass_topic where conversation_id=pg_temp.gid(6005)
     union all select support_message_id from ai.explorer_compass_topic_support where conversation_id=pg_temp.gid(6005)) x
 $$;
-create function pg_temp.context_value(msg uuid,body text,classification_only boolean default false) returns jsonb language sql stable as $$
+create function pg_temp.context_value_plain(msg uuid,body text,classification_only boolean default false) returns jsonb language sql stable as $$
   select jsonb_build_object('contractVersion',case when classification_only then 'wi007-v0.1+onboarding-fields-v2'
     else 'wi007-v0.1+onboarding-fields-v2+compass-v9' end,'aiRole','solmind_virtual_guide','actorRoleContext','explorer',
     'globalPolicy',jsonb_build_object('version','synthetic-policy.v1','text','Synthetic policy.'),
@@ -258,6 +258,44 @@ create function pg_temp.context_value(msg uuid,body text,classification_only boo
     'outputRequirements',jsonb_build_object('format','plain_text','includeCitations',false,'allowMarkdown',false))
     || case when classification_only then '{}'::jsonb else jsonb_build_object('compassContext',pg_temp.compass_context()) end
   from methodology.methodology_context_pack_version v where v.methodology_context_pack_version_id=pg_temp.gid(1001)
+$$;
+-- Memory step 2 (2026-11-17): a new conversation is enrolled in memory when it is created, and a reply's
+-- context for it carries the memory section and the contract version that goes with it. The section and its
+-- source identities are rebuilt here from the saved rows, as the inspector rebuilds them. context_value_plain
+-- above is the fixture's context without that section.
+create function pg_temp.mem_evidence(conv uuid) returns jsonb language sql stable as $$
+  select ai.solmind_memory_evidence_v1(st.actor_user_account_id,st.conversation_id)
+  from (select 1) one left join ai.explorer_conversation_state st on st.conversation_id=conv
+$$;
+-- (plpgsql, so the evidence is read once and kept in a variable.)
+create function pg_temp.mem(ctx jsonb) returns jsonb language plpgsql stable as $$
+declare v jsonb;
+begin
+  if not ctx ? 'compassContext' or ctx ? 'memoryContext' then return ctx; end if;
+  v:=pg_temp.mem_evidence((ctx->'sessionContext'->>'sessionId')::uuid);
+  if v is null then return ctx; end if;
+  return ctx||jsonb_build_object('contractVersion',(ctx->>'contractVersion')||'+memory-v1',
+    'memoryContext',ai.solmind_memory_context_v1(v,ctx->'currentSessionMessages'));
+end $$;
+create function pg_temp.mem_ids(conv uuid) returns uuid[] language plpgsql stable as $$
+declare v jsonb:=pg_temp.mem_evidence(conv); listed jsonb;
+begin
+  if v is null then return array[]::uuid[]; end if;
+  -- Notes and a pending clarification's candidates: each gives its identity and its source messages.
+  select coalesce(jsonb_agg(x.entry),'[]'::jsonb) into listed from (
+    select n as entry from jsonb_array_elements(v->'notes') n
+    union all select c from jsonb_array_elements(v->'stops') s
+      cross join lateral jsonb_array_elements(case when jsonb_typeof(s->'candidates')='array'
+        then s->'candidates' else '[]'::jsonb end) c) x;
+  return (select coalesce(array_agg(distinct y.id),array[]::uuid[]) from (
+    select (e->>'id')::uuid as id from jsonb_array_elements(listed) e
+    union all select m.id::uuid from jsonb_array_elements(listed) e
+      cross join lateral jsonb_array_elements_text(e->'sourceMessageIds') m(id)
+    union all select (s->>'id')::uuid from jsonb_array_elements(v->'stops') s
+    union all select (v->'question'->>'id')::uuid where jsonb_typeof(v->'question')='object') y);
+end $$;
+create function pg_temp.context_value(msg uuid,body text,classification_only boolean default false) returns jsonb language sql stable as $$
+  select pg_temp.mem(pg_temp.context_value_plain(msg,body,classification_only))
 $$;
 create temp table lifecycle_intent (
   slot integer primary key,revision integer,body text,serialization text,source_ids uuid[],authority text,
@@ -572,13 +610,13 @@ select ok((select count(*)=7 and bool_and((value->>'replay'='exact_replay' and v
   from choice_cases where value->>'outcome'='ok'),
   'CV: exact replay never redispatches, and changing the raw tap claim conflicts even when dropped or classification_only');
 
-select ok((select count(*)=1 and bool_and(p.pronargs=38 and p.proargnames[38]='p_reply_choice'
-  and p.pronargdefaults=1 and p.prosecdef and p.proowner='postgres'::regrole
+select ok((select count(*)=1 and bool_and(p.pronargs=40 and p.proargnames[38]='p_reply_choice'
+  and p.pronargdefaults=3 and p.prosecdef and p.proowner='postgres'::regrole
   and p.proconfig @> array['search_path=""','lock_timeout=2000ms','statement_timeout=5000ms'])
   from pg_proc p join pg_namespace n on n.oid=p.pronamespace
   where n.nspname='public' and p.proname='solmind_prepare_explorer_conversation_turn_v3'
     and has_function_privilege('service_role',p.oid,'EXECUTE')),
-  'CV: only the 38-argument prepare is active, with the same owner, definer mode and finite timeouts');
+  'CV: only the 40-argument prepare (the time zone and offset follow the reply-choice claim) is active, with the same owner, definer mode and finite timeouts');
 select ok(not exists(select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
   where n.nspname='public' and p.proname='solmind_prepare_explorer_conversation_turn_v3' and p.pronargs=37),
   'CV: the replaced 37-argument overload is absent');

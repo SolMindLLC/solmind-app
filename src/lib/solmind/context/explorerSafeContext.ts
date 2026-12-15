@@ -60,6 +60,20 @@ export const EXPLORER_SAFE_CONTEXT_LIMITS = Object.freeze({
 export const EXPLORER_COMPASS_CONTEXT_VERSION = "explorer-compass-context.v9" as const;
 export const EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION =
   "wi007-v0.1+onboarding-fields-v2+compass-v9" as const;
+// Memory step 2 (2026-11-17): this conversation's memory section. Like the Compass section it is tied to its own
+// contract version both ways: that version requires both sections and no other version allows the memory section,
+// so a context without it keeps its exact bytes. Migration 20261118000000_explorer_memory_saving.sql rebuilds the
+// section from the saved rows; it accepts each label as a non-empty beginning of the stored label.
+export const EXPLORER_MEMORY_CONTEXT_VERSION = "explorer-memory-context.v1" as const;
+export const EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION =
+  "wi007-v0.1+onboarding-fields-v2+compass-v9+memory-v1" as const;
+export const EXPLORER_MEMORY_CONTEXT_LIMITS = Object.freeze({
+  // Bounds of the lists as read; the sources bound of a Send is the tighter limit in practice.
+  notes: 256, stops: 256, noteSourceMessages: 16, labelCharacters: 80,
+  // Round 8 (Paul's cases A and E): outstanding requests. The database's ceiling is 166 open stops, recorded stops
+  // and outstanding requests together, so this list alone can never be longer.
+  outstanding: 166,
+} as const);
 // The eight saved anchors (kept here so this module adds no import edge).
 const COMPASS_ANCHORS = Object.freeze([
   "apex", "upper_left", "upper_right", "side_left", "side_right",
@@ -308,6 +322,51 @@ export type ExplorerCompassContext = {
   immediateMessageIsReplyChoice: boolean;
 };
 
+// Memory step 2. Notes carry no text: the model needs their ids and versions to correct, retire or mark them. A stop
+// is a "not now", a "don't use that" or a pending clarification, named by a fixed short reference; its label is the
+// stored recognition label or a beginning of it (null only for a "not now" on a supplied Compass topic).
+export type ExplorerMemoryContextNote = {
+  id: string; version: number; whoseWords: "explorer_words" | "virtual_guide_reading"; highlight: boolean;
+  state: "current" | "retired" | "out_of_date"; notImportant: boolean; sourceRefs: readonly string[];
+};
+// Fix round (2026-11-18): a fourth kind, stop_questions ("stop asking me things like that", for the rest of the
+// conversation; no scope, topic, label or candidates), and `candidates` on every stop: null except for a pending
+// clarification, where it lists the likeliest notes (ids and the references of their sources, never their text) so a
+// confirming answer can say which of them it means.
+export type ExplorerMemoryContextStop = {
+  ref: string; kind: "not_now" | "non_use" | "non_use_pending" | "stop_questions"; scope: "material" | "topic" | null;
+  topicId: string | null; label: string | null;
+  candidates: ReadonlyArray<{ id: string; sourceRefs: readonly string[] }> | null;
+};
+export type ExplorerMemoryContextQuestion = {
+  id: string; kind: "clarify_non_use" | "remember_again" | "importance" | "reading";
+  stopRef: string | null; noteId: string | null;
+};
+// Round 8 (Paul's case A): an outstanding request is a stop that names no note and could not be recorded yet. The
+// database keeps it with the reply, supplies it here until it is recorded, and tries it again when a later Send is
+// prepared. It has no id, no reference (no stop number yet) and no candidates.
+export type ExplorerMemoryOutstandingRequest = {
+  kind: "not_now" | "non_use" | "non_use_pending" | "stop_questions"; scope: "material" | "topic" | null;
+  topicId: string | null; label: string | null;
+};
+export type ExplorerMemoryContext = {
+  version: typeof EXPLORER_MEMORY_CONTEXT_VERSION;
+  notes: ReadonlyArray<ExplorerMemoryContextNote>;
+  stops: ReadonlyArray<ExplorerMemoryContextStop>;
+  outstanding: ReadonlyArray<ExplorerMemoryOutstandingRequest>;
+  question: ExplorerMemoryContextQuestion | null;
+};
+// The one closed rule for an outstanding request, used for the evidence and for the section: "stop asking" has
+// nothing but its kind; a "not now" has no scope and exactly one of a Compass topic and a label; a "don't use that"
+// has a scope and a label, and a Compass topic only with the topic scope; an unclear one has a label only.
+function memoryOutstandingShape(kind: unknown, scope: unknown, topicId: unknown, label: unknown): boolean {
+  if (kind === "stop_questions") return scope === null && topicId === null && label === null;
+  if (kind === "not_now") return scope === null && (topicId === null) !== (label === null);
+  if (kind === "non_use") return (scope === "material" || scope === "topic") && label !== null && (topicId === null || scope === "topic");
+  if (kind === "non_use_pending") return scope === null && topicId === null && label !== null;
+  return false;
+}
+
 export type ExplorerSafeContext = {
   contractVersion: string;
   aiRole: "solmind_virtual_guide";
@@ -318,8 +377,10 @@ export type ExplorerSafeContext = {
   methodologyContext: VersionedText;
   sessionContext: SessionContext;
   approvedContinuity: ReadonlyArray<ApprovedContinuityItem>;
-  // Present exactly when contractVersion is EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION.
+  // Present exactly when contractVersion is EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION or the memory contract version.
   compassContext?: ExplorerCompassContext;
+  // Present exactly when contractVersion is EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION.
+  memoryContext?: ExplorerMemoryContext;
   currentSessionMessages: ReadonlyArray<CurrentSessionMessage>;
   immediateExplorerMessage: ImmediateExplorerMessage;
   outputRequirements: OutputRequirements;
@@ -1158,6 +1219,246 @@ function parseCompassContext(value: unknown, history: ReadonlyArray<CurrentSessi
   };
 }
 
+// Memory step 2: what the read gives the application about this conversation's memory, as
+// authority_context.memoryEvidence (public.solmind_read_explorer_conversation_v3, migration
+// 20261118000000_explorer_memory_saving.sql). null means the memory section must not be supplied (the conversation
+// is not enrolled, not usable, restricted or adults-only stopped). The shape is closed and checked strictly; a
+// malformed value is refused, never repaired. The read port of the private conversation checks the same shape on
+// its own, as it does for the Compass evidence.
+export type ExplorerMemoryEvidenceNote = Readonly<{
+  id: string; version: number; whoseWords: "explorer_words" | "virtual_guide_reading"; highlight: boolean;
+  state: "current" | "retired" | "out_of_date"; notImportant: boolean; sourceMessageIds: readonly string[];
+}>;
+export type ExplorerMemoryEvidenceStop = Readonly<{
+  ref: string; id: string; kind: "not_now" | "non_use" | "non_use_pending" | "stop_questions";
+  scope: "material" | "topic" | null; topicId: string | null; label: string | null;
+  candidates: readonly Readonly<{ id: string; sourceMessageIds: readonly string[] }>[] | null;
+}>;
+export const EXPLORER_MEMORY_STOP_CANDIDATE_LIMIT = 3;
+export type ExplorerMemoryEvidence = Readonly<{
+  // Round 8: `outstanding`, always present (an empty list when there is none).
+  outstanding: readonly Readonly<ExplorerMemoryOutstandingRequest>[];
+  notes: readonly ExplorerMemoryEvidenceNote[]; stops: readonly ExplorerMemoryEvidenceStop[];
+  question: Readonly<ExplorerMemoryContextQuestion> | null;
+}>;
+export const EXPLORER_MEMORY_EVIDENCE_FAILURE = "explorer_memory_evidence_invalid";
+const MEMORY_EVIDENCE_LABEL_PROHIBITED = /[\u0000-\u001f\u007f-\u009f\u200b-\u200d\u2028-\u202e\u2060\u2066-\u2069\ufeff]/u;
+const MEMORY_EVIDENCE_LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
+// The parsed, frozen evidence; null stays null. Throws EXPLORER_MEMORY_EVIDENCE_FAILURE on any other value.
+export function parseExplorerMemoryEvidence(value: unknown): ExplorerMemoryEvidence | null {
+  if (value === null) return null;
+  const refuse = (): never => { throw new Error(EXPLORER_MEMORY_EVIDENCE_FAILURE); };
+  const closed = (candidate: unknown, names: readonly string[]): Record<string, unknown> => {
+    if (!isPlainObject(candidate) || Reflect.ownKeys(candidate).length !== names.length) return refuse();
+    const result: Record<string, unknown> = {};
+    for (const name of names) {
+      const descriptor = Object.getOwnPropertyDescriptor(candidate, name);
+      if (!descriptor?.enumerable || !("value" in descriptor)) return refuse();
+      result[name] = descriptor.value;
+    }
+    return result;
+  };
+  const list = (candidate: unknown, maximum: number): unknown[] => {
+    if (!Array.isArray(candidate) || candidate.length > maximum ||
+        Reflect.ownKeys(candidate).length !== candidate.length + 1) return refuse();
+    return [...candidate];
+  };
+  const uuid = (candidate: unknown): candidate is string =>
+    typeof candidate === "string" && candidate.length === 36 && UUID_PATTERN.test(candidate);
+  const limits = EXPLORER_MEMORY_CONTEXT_LIMITS;
+  const evidence = closed(value, ["notes", "stops", "question", "outstanding"]);
+  const ids = new Set<string>();
+  // Round 8: the outstanding requests, in the order they were saved. Closed keys; never more than one "stop asking".
+  const outstanding = list(evidence.outstanding, limits.outstanding).map((entry): Readonly<ExplorerMemoryOutstandingRequest> => {
+    const request = closed(entry, ["kind", "scope", "topicId", "label"]);
+    if (!(request.topicId === null || uuid(request.topicId)) ||
+        !(request.label === null || (typeof request.label === "string" && request.label.length > 0 &&
+          request.label.length <= limits.labelCharacters && request.label === request.label.trim() &&
+          !MEMORY_EVIDENCE_LABEL_PROHIBITED.test(request.label) && !MEMORY_EVIDENCE_LONE_SURROGATE.test(request.label))) ||
+        !memoryOutstandingShape(request.kind, request.scope, request.topicId, request.label)) return refuse();
+    return Object.freeze({ kind: request.kind as ExplorerMemoryOutstandingRequest["kind"],
+      scope: request.scope as ExplorerMemoryOutstandingRequest["scope"], topicId: request.topicId as string | null,
+      label: request.label as string | null });
+  });
+  if (outstanding.filter(request => request.kind === "stop_questions").length > 1) return refuse();
+  const notes = list(evidence.notes, limits.notes).map((entry): ExplorerMemoryEvidenceNote => {
+    const note = closed(entry, ["id", "version", "whoseWords", "highlight", "state", "notImportant", "sourceMessageIds"]);
+    const sources = list(note.sourceMessageIds, limits.noteSourceMessages);
+    if (!uuid(note.id) || ids.has(note.id) || typeof note.version !== "number" || !Number.isSafeInteger(note.version) ||
+        note.version < 1 || note.version > 2_147_483_647 ||
+        (note.whoseWords !== "explorer_words" && note.whoseWords !== "virtual_guide_reading") ||
+        typeof note.highlight !== "boolean" ||
+        (note.state !== "current" && note.state !== "retired" && note.state !== "out_of_date") ||
+        typeof note.notImportant !== "boolean" || sources.length < 1 || !sources.every(uuid) ||
+        new Set(sources).size !== sources.length) return refuse();
+    ids.add(note.id);
+    return Object.freeze({ id: note.id, version: note.version, whoseWords: note.whoseWords, highlight: note.highlight,
+      state: note.state, notImportant: note.notImportant, sourceMessageIds: Object.freeze(sources as string[]) });
+  });
+  let previous = 0;
+  const stops = list(evidence.stops, limits.stops).map((entry): ExplorerMemoryEvidenceStop => {
+    const stop = closed(entry, ["ref", "id", "kind", "scope", "topicId", "label", "candidates"]);
+    const number = typeof stop.ref === "string" ? Number(MEMORY_STOP_REF_PATTERN.exec(stop.ref)?.[1] ?? 0) : 0;
+    // Stops come by their fixed number, ascending; a number is never reused.
+    if (number <= previous || !uuid(stop.id) || ids.has(stop.id) ||
+        (stop.kind !== "not_now" && stop.kind !== "non_use" && stop.kind !== "non_use_pending" && stop.kind !== "stop_questions") ||
+        !(stop.scope === null || stop.scope === "material" || stop.scope === "topic") ||
+        !(stop.topicId === null || uuid(stop.topicId))) return refuse();
+    // A question stop has nothing but its number. Otherwise only a "not now" on a Compass topic has no label; every
+    // other stop keeps its whole stored label.
+    if (stop.kind === "stop_questions" ? stop.scope !== null || stop.topicId !== null || stop.label !== null
+      : stop.label === null ? stop.kind !== "not_now" || stop.topicId === null
+      : typeof stop.label !== "string" || stop.label.length === 0 || stop.label.length > limits.labelCharacters ||
+        stop.label !== stop.label.trim() || MEMORY_EVIDENCE_LABEL_PROHIBITED.test(stop.label) ||
+        MEMORY_EVIDENCE_LONE_SURROGATE.test(stop.label)) return refuse();
+    // Candidates: a list (possibly empty) exactly for a pending clarification, null for every other kind.
+    let candidates: ExplorerMemoryEvidenceStop["candidates"] = null;
+    if (stop.kind === "non_use_pending") {
+      const chosen = new Set<string>();
+      candidates = Object.freeze(list(stop.candidates, EXPLORER_MEMORY_STOP_CANDIDATE_LIMIT).map(item => {
+        const candidate = closed(item, ["id", "sourceMessageIds"]);
+        const sources = list(candidate.sourceMessageIds, limits.noteSourceMessages);
+        if (!uuid(candidate.id) || chosen.has(candidate.id) || candidate.id === stop.id || sources.length < 1 ||
+            !sources.every(uuid) || new Set(sources).size !== sources.length) return refuse();
+        chosen.add(candidate.id);
+        return Object.freeze({ id: candidate.id, sourceMessageIds: Object.freeze(sources as string[]) });
+      }));
+    } else if (stop.candidates !== null) return refuse();
+    previous = number; ids.add(stop.id);
+    return Object.freeze({ ref: stop.ref as string, id: stop.id, kind: stop.kind, scope: stop.scope,
+      topicId: stop.topicId as string | null, label: stop.label as string | null, candidates });
+  });
+  // At most one open question stop in a conversation.
+  if (stops.filter(stop => stop.kind === "stop_questions").length > 1) return refuse();
+  let question: ExplorerMemoryEvidence["question"] = null;
+  if (evidence.question !== null) {
+    const asked = closed(evidence.question, ["id", "kind", "stopRef", "noteId"]);
+    if (!uuid(asked.id) || ids.has(asked.id) ||
+        (asked.kind !== "clarify_non_use" && asked.kind !== "remember_again" && asked.kind !== "importance" && asked.kind !== "reading") ||
+        !(asked.stopRef === null || (typeof asked.stopRef === "string" && MEMORY_STOP_REF_PATTERN.test(asked.stopRef))) ||
+        !(asked.noteId === null || uuid(asked.noteId))) return refuse();
+    question = Object.freeze({ id: asked.id, kind: asked.kind, stopRef: asked.stopRef as string | null,
+      noteId: asked.noteId as string | null });
+  }
+  return Object.freeze({ notes: Object.freeze(notes), stops: Object.freeze(stops), question, outstanding: Object.freeze(outstanding) });
+}
+
+// Memory step 2: strict shape of the memory section. It never checks the token allowance (the builder does, with
+// the approved counter) and it never sees the stored labels, so it cannot tell a shortened label from a whole one.
+const MEMORY_STOP_REF_PATTERN = /^s([1-9][0-9]{0,3})$/;
+function parseMemoryContext(value: unknown, history: ReadonlyArray<CurrentSessionMessage>,
+  immediateMessageId: string, compassIds: ReadonlySet<string>): ExplorerMemoryContext {
+  const object = parsePlainObject(value);
+  assertExactKeys(object, ["version", "notes", "stops", "outstanding", "question"]);
+  if (object.version !== EXPLORER_MEMORY_CONTEXT_VERSION || !Array.isArray(object.notes) || !Array.isArray(object.stops) ||
+      !Array.isArray(object.outstanding)) {
+    fail("explorer_context_invalid_envelope");
+  }
+  if (object.notes.length > EXPLORER_MEMORY_CONTEXT_LIMITS.notes || object.stops.length > EXPLORER_MEMORY_CONTEXT_LIMITS.stops ||
+      object.outstanding.length > EXPLORER_MEMORY_CONTEXT_LIMITS.outstanding) {
+    fail("explorer_context_collection_limit_exceeded");
+  }
+  // Round 8: the outstanding requests, the same closed rule as for the evidence; a label may be shortened.
+  const outstanding = object.outstanding.map((candidate): ExplorerMemoryOutstandingRequest => {
+    const request = parsePlainObject(candidate);
+    assertExactKeys(request, ["kind", "scope", "topicId", "label"]);
+    const topicId = request.topicId === null ? null : parseUuid(request.topicId);
+    const label = parseNullableText(request.label, EXPLORER_MEMORY_CONTEXT_LIMITS.labelCharacters);
+    if ((label !== null && /[\r\n\u2028\u2029]/u.test(label)) ||
+        !memoryOutstandingShape(request.kind, request.scope, topicId, label)) fail("explorer_context_invalid_envelope");
+    return { kind: request.kind as ExplorerMemoryOutstandingRequest["kind"],
+      scope: request.scope as ExplorerMemoryOutstandingRequest["scope"], topicId, label };
+  });
+  if (outstanding.filter(request => request.kind === "stop_questions").length > 1) fail("explorer_context_invalid_envelope");
+  const messageIds = new Set([...history.map(message => message.messageId), immediateMessageId]);
+  const explorerRefs = history.filter(message => message.role === "explorer").map(message => "h" + message.order);
+  const noteIds = new Set<string>();
+  const notes = object.notes.map((candidate): ExplorerMemoryContextNote => {
+    const note = parsePlainObject(candidate);
+    assertExactKeys(note, ["id", "version", "whoseWords", "highlight", "state", "notImportant", "sourceRefs"]);
+    const id = parseUuid(note.id);
+    // A note id is its own record: never a message, a Compass record or another note.
+    if (noteIds.has(id) || messageIds.has(id) || compassIds.has(id)) fail("explorer_context_duplicate_source");
+    noteIds.add(id);
+    if (!Number.isSafeInteger(note.version) || (note.version as number) < 1 || (note.version as number) > 2_147_483_647 ||
+        (note.whoseWords !== "explorer_words" && note.whoseWords !== "virtual_guide_reading") ||
+        (note.state !== "current" && note.state !== "retired" && note.state !== "out_of_date") ||
+        !Array.isArray(note.sourceRefs) || note.sourceRefs.length > EXPLORER_MEMORY_CONTEXT_LIMITS.noteSourceMessages) {
+      fail("explorer_context_invalid_envelope");
+    }
+    // References of its sources inside the window: known Explorer references, ascending, none twice.
+    let previous = -1;
+    const sourceRefs = note.sourceRefs.map((ref): string => {
+      const index = explorerRefs.indexOf(ref as string);
+      if (index <= previous) fail("explorer_context_invalid_envelope");
+      previous = index;
+      return explorerRefs[index];
+    });
+    return { id, version: note.version as number, whoseWords: note.whoseWords, highlight: parseBoolean(note.highlight),
+      state: note.state, notImportant: parseBoolean(note.notImportant), sourceRefs };
+  });
+  let previousStop = 0;
+  const stops = object.stops.map((candidate): ExplorerMemoryContextStop => {
+    const stop = parsePlainObject(candidate);
+    assertExactKeys(stop, ["ref", "kind", "scope", "topicId", "label", "candidates"]);
+    const number = typeof stop.ref === "string" ? Number(MEMORY_STOP_REF_PATTERN.exec(stop.ref)?.[1] ?? 0) : 0;
+    // Stops are listed by their fixed number, ascending; a number is never reused.
+    if (number <= previousStop ||
+        (stop.kind !== "not_now" && stop.kind !== "non_use" && stop.kind !== "non_use_pending" && stop.kind !== "stop_questions") ||
+        !(stop.scope === null || stop.scope === "material" || stop.scope === "topic")) {
+      fail("explorer_context_invalid_envelope");
+    }
+    previousStop = number;
+    const topicId = stop.topicId === null ? null : parseUuid(stop.topicId);
+    const label = parseNullableText(stop.label, EXPLORER_MEMORY_CONTEXT_LIMITS.labelCharacters);
+    // A question stop has nothing but its reference. Otherwise only a "not now" on a supplied Compass topic has no
+    // label; every other stop keeps one, never empty.
+    if (stop.kind === "stop_questions" ? stop.scope !== null || topicId !== null || label !== null
+      : (label === null && (stop.kind !== "not_now" || topicId === null)) ||
+        (label !== null && /[\r\n\u2028\u2029]/u.test(label))) fail("explorer_context_invalid_envelope");
+    // Candidates: a list exactly for a pending clarification (ids and source references, no text), else null.
+    let candidates: ExplorerMemoryContextStop["candidates"] = null;
+    if (stop.kind === "non_use_pending") {
+      if (!Array.isArray(stop.candidates) || stop.candidates.length > EXPLORER_MEMORY_STOP_CANDIDATE_LIMIT) fail("explorer_context_invalid_envelope");
+      const chosen = new Set<string>();
+      candidates = (stop.candidates as unknown[]).map(item => {
+        const candidate = parsePlainObject(item);
+        assertExactKeys(candidate, ["id", "sourceRefs"]);
+        const id = parseUuid(candidate.id);
+        if (chosen.has(id) || messageIds.has(id) || compassIds.has(id)) fail("explorer_context_duplicate_source");
+        chosen.add(id);
+        if (!Array.isArray(candidate.sourceRefs) || candidate.sourceRefs.length > EXPLORER_MEMORY_CONTEXT_LIMITS.noteSourceMessages) {
+          fail("explorer_context_invalid_envelope");
+        }
+        let earlier = -1;
+        const sourceRefs = (candidate.sourceRefs as unknown[]).map((ref): string => {
+          const index = explorerRefs.indexOf(ref as string);
+          if (index <= earlier) fail("explorer_context_invalid_envelope");
+          earlier = index;
+          return explorerRefs[index];
+        });
+        return { id, sourceRefs };
+      });
+    } else if (stop.candidates !== null) fail("explorer_context_invalid_envelope");
+    return { ref: stop.ref as string, kind: stop.kind, scope: stop.scope, topicId, label, candidates };
+  });
+  if (stops.filter(stop => stop.kind === "stop_questions").length > 1) fail("explorer_context_invalid_envelope");
+  let question: ExplorerMemoryContextQuestion | null = null;
+  if (object.question !== null) {
+    const asked = parsePlainObject(object.question);
+    assertExactKeys(asked, ["id", "kind", "stopRef", "noteId"]);
+    const id = parseUuid(asked.id);
+    if (noteIds.has(id) || messageIds.has(id) || compassIds.has(id)) fail("explorer_context_duplicate_source");
+    if ((asked.kind !== "clarify_non_use" && asked.kind !== "remember_again" && asked.kind !== "importance" && asked.kind !== "reading") ||
+        !(asked.stopRef === null || (typeof asked.stopRef === "string" && MEMORY_STOP_REF_PATTERN.test(asked.stopRef)))) {
+      fail("explorer_context_invalid_envelope");
+    }
+    question = { id, kind: asked.kind, stopRef: asked.stopRef as string | null,
+      noteId: asked.noteId === null ? null : parseUuid(asked.noteId) };
+  }
+  return { version: EXPLORER_MEMORY_CONTEXT_VERSION, notes, stops, outstanding, question };
+}
+
 function deepFreeze<T>(value: T): DeepReadonly<T> {
   if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
     for (const nested of Object.values(value as Record<string, unknown>)) {
@@ -1172,7 +1473,7 @@ export function assembleExplorerSafeContext(
   input: unknown,
 ): ExplorerSafeContextAssembly {
   const envelope = parsePlainObject(input);
-  assertExactKeys(envelope, TOP_LEVEL_KEYS, ["compassContext"]);
+  assertExactKeys(envelope, TOP_LEVEL_KEYS, ["compassContext", "memoryContext"]);
 
   if (
     envelope.aiRole !== SOLMIND_AI_ROLES.VIRTUAL_GUIDE ||
@@ -1190,9 +1491,15 @@ export function assembleExplorerSafeContext(
     EXPLORER_SAFE_CONTEXT_LIMITS.versionLabelCharacters,
   );
   const hasCompassContext = Object.prototype.hasOwnProperty.call(envelope, "compassContext");
-  if (hasCompassContext !== (contractVersion === EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION) ||
+  // Memory step 2: the memory section exists only under its own contract version, which also requires the Compass
+  // section; under every other version the memory section is refused.
+  const hasMemoryContext = Object.prototype.hasOwnProperty.call(envelope, "memoryContext");
+  if (hasMemoryContext !== (contractVersion === EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION) ||
+      hasCompassContext !== (contractVersion === EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION ||
+        contractVersion === EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION) ||
       (contractVersion.startsWith("wi007-v0.1+onboarding-fields-v2+compass-") &&
-        contractVersion !== EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION)) {
+        contractVersion !== EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION &&
+        contractVersion !== EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION)) {
     fail("explorer_context_invalid_envelope");
   }
   const binding = parseBinding(envelope.explorerBinding);
@@ -1229,6 +1536,12 @@ export function assembleExplorerSafeContext(
   );
   if (compassContext?.topics.some(topic => topic.id === immediateExplorerMessage.messageId) ||
       compassContext?.offers.some(offer => offer.id === immediateExplorerMessage.messageId)) fail("explorer_context_duplicate_source");
+  const memoryContext = hasMemoryContext && compassContext !== undefined
+    ? parseMemoryContext(envelope.memoryContext, currentSessionMessages, immediateExplorerMessage.messageId,
+      new Set([...compassContext.topics.map(topic => topic.id), ...compassContext.points.map(point => point.id),
+        ...compassContext.waypoints.map(waypoint => waypoint.id), ...compassContext.drafts.map(draft => draft.id),
+        ...compassContext.offers.map(offer => offer.id)]))
+    : undefined;
   const outputRequirements = parseOutputRequirements(envelope.outputRequirements);
 
   const context: ExplorerSafeContext = {
@@ -1243,6 +1556,8 @@ export function assembleExplorerSafeContext(
     approvedContinuity,
     // Serialized after approvedContinuity, before the history, only when supplied.
     ...(compassContext === undefined ? {} : { compassContext }),
+    // Memory step 2: directly after the Compass section, only when supplied.
+    ...(memoryContext === undefined ? {} : { memoryContext }),
     currentSessionMessages,
     immediateExplorerMessage,
     outputRequirements,

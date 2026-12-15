@@ -6,7 +6,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path=public,extensions,pg_catalog,pg_temp;
 set local statement_timeout='120s';
-select plan(432);
+select plan(472);
 
 create function pg_temp.gid(n integer) returns uuid language sql immutable as $$
   select ('f4a10000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid
@@ -265,7 +265,7 @@ create function pg_temp.compass_source_ids() returns uuid[] language sql stable 
     union all select topic_id from ai.explorer_compass_topic where conversation_id=pg_temp.cv()
     union all select support_message_id from ai.explorer_compass_topic_support where conversation_id=pg_temp.cv()) x
 $$;
-create function pg_temp.context_value(msg uuid,body text,classification_only boolean default false) returns jsonb language sql stable as $$
+create function pg_temp.context_value_plain(msg uuid,body text,classification_only boolean default false) returns jsonb language sql stable as $$
   select jsonb_build_object('contractVersion',case when classification_only then 'wi007-v0.1+onboarding-fields-v2'
     else 'wi007-v0.1+onboarding-fields-v2+compass-v9' end,'aiRole','solmind_virtual_guide','actorRoleContext','explorer',
     'globalPolicy',jsonb_build_object('version','synthetic-policy.v1','text','Synthetic policy.'),
@@ -290,6 +290,44 @@ create function pg_temp.context_value(msg uuid,body text,classification_only boo
     'outputRequirements',jsonb_build_object('format','plain_text','includeCitations',false,'allowMarkdown',false))
     || case when classification_only then '{}'::jsonb else jsonb_build_object('compassContext',pg_temp.compass_context()) end
   from methodology.methodology_context_pack_version v where v.methodology_context_pack_version_id=pg_temp.gid(1001)
+$$;
+-- Memory step 2 (2026-11-17): a new conversation is enrolled in memory when it is created, and a reply's
+-- context for it carries the memory section and the contract version that goes with it. The section and its
+-- source identities are rebuilt here from the saved rows, as the inspector rebuilds them. context_value_plain
+-- above is the fixture's context without that section.
+create function pg_temp.mem_evidence(conv uuid) returns jsonb language sql stable as $$
+  select ai.solmind_memory_evidence_v1(st.actor_user_account_id,st.conversation_id)
+  from (select 1) one left join ai.explorer_conversation_state st on st.conversation_id=conv
+$$;
+-- (plpgsql, so the evidence is read once and kept in a variable.)
+create function pg_temp.mem(ctx jsonb) returns jsonb language plpgsql stable as $$
+declare v jsonb;
+begin
+  if not ctx ? 'compassContext' or ctx ? 'memoryContext' then return ctx; end if;
+  v:=pg_temp.mem_evidence((ctx->'sessionContext'->>'sessionId')::uuid);
+  if v is null then return ctx; end if;
+  return ctx||jsonb_build_object('contractVersion',(ctx->>'contractVersion')||'+memory-v1',
+    'memoryContext',ai.solmind_memory_context_v1(v,ctx->'currentSessionMessages'));
+end $$;
+create function pg_temp.mem_ids(conv uuid) returns uuid[] language plpgsql stable as $$
+declare v jsonb:=pg_temp.mem_evidence(conv); listed jsonb;
+begin
+  if v is null then return array[]::uuid[]; end if;
+  -- Notes and a pending clarification's candidates: each gives its identity and its source messages.
+  select coalesce(jsonb_agg(x.entry),'[]'::jsonb) into listed from (
+    select n as entry from jsonb_array_elements(v->'notes') n
+    union all select c from jsonb_array_elements(v->'stops') s
+      cross join lateral jsonb_array_elements(case when jsonb_typeof(s->'candidates')='array'
+        then s->'candidates' else '[]'::jsonb end) c) x;
+  return (select coalesce(array_agg(distinct y.id),array[]::uuid[]) from (
+    select (e->>'id')::uuid as id from jsonb_array_elements(listed) e
+    union all select m.id::uuid from jsonb_array_elements(listed) e
+      cross join lateral jsonb_array_elements_text(e->'sourceMessageIds') m(id)
+    union all select (s->>'id')::uuid from jsonb_array_elements(v->'stops') s
+    union all select (v->'question'->>'id')::uuid where jsonb_typeof(v->'question')='object') y);
+end $$;
+create function pg_temp.context_value(msg uuid,body text,classification_only boolean default false) returns jsonb language sql stable as $$
+  select pg_temp.mem(pg_temp.context_value_plain(msg,body,classification_only))
 $$;
 create temp table lifecycle_intent (
   slot integer primary key,revision integer,body text,serialization text,source_ids uuid[],authority text,
@@ -325,6 +363,7 @@ begin
       select m.ai_interaction_message_id from (select * from ai.ai_interaction_message
         where ai_interaction_session_id=pg_temp.cv() order by sequence_number desc limit 24) m
       union all select x from unnest(pg_temp.compass_source_ids()) x where not classification_only
+      union all select x from unnest(pg_temp.mem_ids(pg_temp.cv())) x where not classification_only
     ) selected;
     insert into lifecycle_intent values(slot_n,(select revision from ai.explorer_conversation_state where conversation_id=pg_temp.cv()),
       b,c,src,a->>'authorizationVersion',(policy->>'version')::bigint,
@@ -379,9 +418,18 @@ create function pg_temp.use_conversation(actor_n integer,conv_n integer) returns
     profile=case actor_n when 1 then 24 else 26 end,rel=case actor_n when 1 then 25 else 27 end,
     intake=case actor_n when 1 then 52 else 55 end
 $$;
-create function pg_temp.start_conversation() returns text language sql as $$
-  select e.outcome from cur c cross join lateral pg_temp.ensure_anchor(c.conv,c.actor,c.app) e
-$$;
+-- Memory step 2 enrols a conversation in memory when it is created. This test is about the step-1
+-- records and enrols by hand, so here the enrolment at creation is switched off for the moment of
+-- creation (the function is renamed away and back, inside this rolled-back transaction; creation
+-- then warns and carries on). explorer_memory_saving_test.sql covers enrolment at creation.
+create function pg_temp.start_conversation() returns text language plpgsql as $$
+declare result text;
+begin
+  alter function ai.solmind_memory_enroll_conversation_v1(uuid,uuid) rename to solmind_memory_enroll_conversation_v1_away;
+  select e.outcome into result from cur c cross join lateral pg_temp.ensure_anchor(c.conv,c.actor,c.app) e;
+  alter function ai.solmind_memory_enroll_conversation_v1_away(uuid,uuid) rename to solmind_memory_enroll_conversation_v1;
+  return result;
+end $$;
 create function pg_temp.send(slot_n integer,explorer_words text) returns boolean language plpgsql as $$
 begin
   if not exists(select 1 from pg_temp.prepare_private(slot_n,body_override=>explorer_words)
@@ -472,7 +520,8 @@ $$;
 
 -- 1. Private tables and internal functions.
 select is((select count(*)::integer from pg_class c join pg_namespace n on n.oid=c.relnamespace
-  where n.nspname='ai' and c.relkind='r' and c.relname like 'explorer\_memory\_%'),11,'eleven memory tables');
+  where n.nspname='ai' and c.relkind='r' and c.relname like 'explorer\_memory\_%'),12,
+  'twelve memory tables (eleven of step 1 and the conversation record of step 2)');
 select ok(c.relrowsecurity and not exists(select 1 from pg_policy p where p.polrelid=c.oid)
   and not has_table_privilege('service_role',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
   and not has_table_privilege('authenticated',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
@@ -482,7 +531,8 @@ select ok(c.relrowsecurity and not exists(select 1 from pg_policy p where p.polr
   from pg_class c join pg_namespace n on n.oid=c.relnamespace
   where n.nspname='ai' and c.relkind='r' and c.relname like 'explorer\_memory\_%' order by c.relname;
 select is((select count(*)::integer from pg_proc p join pg_namespace n on n.oid=p.pronamespace
-  where n.nspname='ai' and p.proname like 'solmind\_memory\_%'),40,'forty memory functions');
+  where n.nspname='ai' and p.proname like 'solmind\_memory\_%'),79,
+  'seventy-nine memory functions (forty of step 1 and thirty-nine of step 2)');
 select ok(not has_function_privilege('service_role',p.oid,'EXECUTE')
   and not has_function_privilege('authenticated',p.oid,'EXECUTE') and not has_function_privilege('anon',p.oid,'EXECUTE')
   and not has_function_privilege('public',p.oid,'EXECUTE') and not p.prosecdef,
@@ -502,8 +552,8 @@ select ok(ai.solmind_memory_sources_valid_v1(pg_temp.whole(pg_temp.gid(1)))
   'a source is a message with no place or a whole place, once, and never copied words');
 
 select is((select count(*)::integer from pg_trigger t join pg_class c on c.oid=t.tgrelid join pg_namespace n on n.oid=c.relnamespace
-  where n.nspname='ai' and c.relname like 'explorer\_memory\_%' and t.tgname like '%\_no\_truncate' and (t.tgtype & 32)<>0),11,
-  'each of the eleven tables has its own refusal of TRUNCATE');
+  where n.nspname='ai' and c.relname like 'explorer\_memory\_%' and t.tgname like '%\_no\_truncate' and (t.tgtype & 32)<>0),12,
+  'each of the twelve tables has its own refusal of TRUNCATE');
 select throws_ok('truncate ai.explorer_memory_point_topic','P0001','solmind_explorer_memory_immutable','a table cannot be emptied in one stroke');
 
 -- 2. Memory starts with new conversations only.
@@ -1207,8 +1257,8 @@ select throws_ok(q,'P0001','solmind_explorer_memory_denied','nothing is written 
   ('an attachment',$$select ai.solmind_memory_attach_point_topic_v1(pg_temp.gid(4),pg_temp.gid(6101),pg_temp.gid(869),pg_temp.gid(951),pg_temp.gid(870))$$),
   ('a detachment',$$select ai.solmind_memory_detach_point_topic_v1(pg_temp.gid(4),pg_temp.gid(6101),pg_temp.gid(868))$$)
 ) as attempts(what,q);
-select is(pg_temp.point_ids(4),pg_temp.ids(951),
-  'as built today, awaiting Paul: memory saved before the stop is still given out');
+select is(pg_temp.point_ids(4),'[]'::jsonb,
+  'Paul, 2026-11-17: memory saved before the adults-only stop is no longer given out');
 -- A later conversation cannot cite the stopped conversation's messages either.
 select is(pg_temp.end_conversation(7101),'ok','fixture: conversation C ends');
 select pg_temp.use_conversation(4,6102);
@@ -1217,14 +1267,15 @@ select is(ai.solmind_memory_enroll_conversation_v1(pg_temp.gid(4),pg_temp.gid(61
 select ok(pg_temp.send(52,'Hello again.'),'fixture: the next conversation has an answered message');
 select ok(ai.solmind_memory_source_speaker_v1(pg_temp.gid(4),pg_temp.m(51))='explorer'
   and ai.solmind_memory_source_speaker_v1(pg_temp.gid(4),pg_temp.r(51))='virtual_guide'
-  and ai.solmind_memory_message_usable_v1(pg_temp.m(51)) and not ai.solmind_memory_message_citable_v1(pg_temp.m(51)),
-  'the stopped turn looks like an ordinary answered turn; only the stop keeps it from being cited');
+  and not ai.solmind_memory_message_usable_v1(pg_temp.m(51)) and not ai.solmind_memory_message_citable_v1(pg_temp.m(51)),
+  'the stopped turn looks like an ordinary answered turn; only the stop keeps it from being used or cited');
 select throws_ok(q,'P0001','solmind_explorer_memory_denied','a later conversation cannot cite '||what) from (values
   ('the message that led to the stop',$$select ai.solmind_memory_save_point_v1(pg_temp.gid(4),pg_temp.gid(6102),pg_temp.gid(955),'From the stopped turn.','explorer_words',false,pg_temp.whole(pg_temp.m(51)))$$),
   ('the adults-only reply',$$select ai.solmind_memory_save_point_v1(pg_temp.gid(4),pg_temp.gid(6102),pg_temp.gid(955),'From the adults-only reply.','virtual_guide_reading',false,pg_temp.whole(pg_temp.r(51)))$$),
-  ('an earlier message of the stopped conversation',$$select ai.solmind_memory_save_point_v1(pg_temp.gid(4),pg_temp.gid(6102),pg_temp.gid(955),'From before the stop.','explorer_words',false,pg_temp.whole(pg_temp.m(21)))$$),
-  ('the stopped turn beside a good source',$$select ai.solmind_memory_correct_point_v1(pg_temp.gid(4),pg_temp.gid(6102),pg_temp.gid(951),2,'With a mixed source.','explorer_words',false,pg_temp.whole(pg_temp.m(52),pg_temp.m(51)),'[]'::jsonb)$$)
+  ('an earlier message of the stopped conversation',$$select ai.solmind_memory_save_point_v1(pg_temp.gid(4),pg_temp.gid(6102),pg_temp.gid(955),'From before the stop.','explorer_words',false,pg_temp.whole(pg_temp.m(21)))$$)
 ) as attempts(what,q);
+select is(ai.solmind_memory_correct_point_v1(pg_temp.gid(4),pg_temp.gid(6102),pg_temp.gid(951),2,'With a mixed source.','explorer_words',false,pg_temp.whole(pg_temp.m(52),pg_temp.m(51)),'[]'::jsonb),
+  'unusable','Paul, 2026-11-17: a point saved before the stop cannot be corrected from a later conversation, whatever its new sources');
 select is(ai.solmind_memory_save_point_v1(pg_temp.gid(4),pg_temp.gid(6102),pg_temp.gid(955),'They said hello again.',
   'explorer_words',false,pg_temp.whole(pg_temp.m(52))),'saved','the later conversation saves from its own messages as usual');
 -- The next write pretends to be the save step of that new version, in the open conversation.

@@ -18,6 +18,7 @@ import { createExplorerPrivateReviewedRenderer } from "../operations/explorerPri
 import { createExplorerPrivateFileSignal } from "../operations/explorerPrivateOperationalSignal";
 import { getExplorerPrivateConfigurationCandidate } from "../virtual-guide/explorerPrivateConfiguration";
 import { createExplorerPrivateGovernedCapabilities } from "../virtual-guide/explorerPrivateGovernedCapabilities";
+import { fitExplorerMemoryLabels, safeExplorerMemoryLabel } from "../virtual-guide/explorerMemoryTokenCount";
 import { createOpenAiLunaExplorerSafetyTransport } from "../virtual-guide/openAiLunaExplorerSafetyTransport";
 import { createEffectiveMethodologySource } from "./effectiveMethodologySource";
 import { join } from "node:path";
@@ -124,7 +125,9 @@ export function createExplorerPrivateLocalRequestDependencies(
       packId: profile.packId, expectedScope: { type: "guide", id: profile.guideId }, configuration,
       acceptanceReceiptSha256: profile.receipts.policy.sha256, sourceVerificationReceiptSha256: profile.receipts.source.sha256,
       resourceVerificationReceiptSha256: profile.receipts.resources.sha256, modelPolicyVersion: profile.modelPolicyVersion,
-      resourcePolicyVersion: profile.resourcePolicyVersion, modelName: run.modelName, renderer, operationalSignal, provider: { generate } });
+      resourcePolicyVersion: profile.resourcePolicyVersion, modelName: run.modelName, renderer, operationalSignal, provider: { generate },
+      // Memory step 2: the approved offline token counter for memory's recognition labels.
+      fitMemoryLabels: fitExplorerMemoryLabels });
     const bound = withExplorerPrivateLocalDispatch({ run, authenticate: base.authenticate, repository: base.repository,
       methodologySource, buildContext: governed.buildContext, credentialReady, generate });
     // SOLMIND-DEBUG: withExplorerConversationDebugLog returns the same object unless the demo is started with debug
@@ -134,6 +137,8 @@ export function createExplorerPrivateLocalRequestDependencies(
       // After a Send, the same profile-expiry and daily-count check as readiness, so the reply
       // to the last allowed Send already reports the Virtual Guide unavailable.
       sendCapacityAvailable: run.available,
+      // Memory step 2, round 3: every new recognition label is made safe with the token counter before it is recorded.
+      safeMemoryLabel: safeExplorerMemoryLabel,
       resolveOperationalReadiness: async (actor, row) => {
         if (!run.available() || actor.accountId !== profile.actorAccountId) return null;
         const ready = await governed.resolveOperationalReadiness(actor, row);

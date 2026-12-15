@@ -11,8 +11,12 @@ import {
   EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION,
   EXPLORER_COMPASS_CONTEXT_ROUTE_KINDS,
   EXPLORER_COMPASS_CONTEXT_VERSION,
+  EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION,
+  EXPLORER_MEMORY_CONTEXT_VERSION,
   EXPLORER_ONBOARDING_CONTINUITY_FIELDS,
   EXPLORER_SAFE_CONTEXT_LIMITS,
+  parseExplorerMemoryEvidence,
+  type ExplorerMemoryEvidence,
 } from "../context/explorerSafeContext";
 import { SOLMIND_EXPLORER_STRUCTURED_FORM_FIELDS } from "../onboarding";
 import { types } from "node:util";
@@ -31,6 +35,9 @@ export const EXPLORER_CONVERSATION_CONTEXT_SELECTION_VERSION = "wi007-v0.1+onboa
 // Chat step slice S3 (2026-11-03): the private (AV3) entries add the saved Compass and
 // Waypoint section for ordinary replies; classification-only turns and AV2 use the base revision.
 export const EXPLORER_PRIVATE_CONVERSATION_CONTEXT_SELECTION_VERSION = EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION;
+// Memory step 2 (2026-11-17): an ordinary reply in a conversation whose read supplies memory evidence also carries
+// the memory section, under its own revision. Classification-only turns, AV2 and a null evidence are unchanged.
+export const EXPLORER_PRIVATE_MEMORY_CONVERSATION_CONTEXT_SELECTION_VERSION = EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION;
 
 type VersionedText = Readonly<{ version: string; text: string }>;
 // Supplied only by a future explicitly approved server activation. This is not
@@ -58,6 +65,8 @@ type Authority = {
   requiredConsentDocumentIds: string[];
   compassEvidence?: readonly { id: string; label: string; pointId: string | null; supportingMessageIds: readonly string[] }[];
   formingAttentionMove?: { pointId: string | null; revision: number; recordedAt: string };
+  // Memory step 2: null or absent means no memory section (the read decides; see explorerMemoryEvidence.ts).
+  memoryEvidence?: ExplorerMemoryEvidence | null;
 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const FIELDS = EXPLORER_ONBOARDING_CONTINUITY_FIELDS;
@@ -72,18 +81,36 @@ function exact(value: Record<string, unknown>, names: readonly string[]): boolea
   return Object.keys(value).length === names.length && names.every((name) => Object.hasOwn(value, name));
 }
 function invalid(): never { throw new Error("explorer_conversation_context_unavailable"); }
-// The database's bound on listed sources (169 since a waiting offer became a source): distinct, bounded, sorted.
-export const EXPLORER_CONTEXT_SOURCE_ID_LIMIT = 169;
+// The database's bound on listed sources: distinct, bounded, sorted. It was 169 (since a waiting offer became a
+// source); memory step 2 raised it to 600 on both sides (migration 20261118000000_explorer_memory_saving.sql),
+// because every listed note, every open stop and the asked question are sources too.
+export const EXPLORER_CONTEXT_SOURCE_ID_LIMIT = 600;
 export function explorerContextSourceIds(sources: readonly string[]): string[] {
   if (new Set(sources).size !== sources.length || sources.length > EXPLORER_CONTEXT_SOURCE_ID_LIMIT) invalid();
   return [...sources].sort();
 }
+// Failed-Send fix (migration 20261204000000_explorer_memory_refused_reason.sql): the two marks the read may add to
+// the authority object about a Send closed with the reason memory_refused. latestSendMemoryRefused is on every read
+// from that close until the next Send of the conversation is prepared, so the next Send's own reads carry it.
+// replayMemoryRefused is on an exact Retry of that Send.
+const MEMORY_REFUSED_MARKS: readonly string[] = ["latestSendMemoryRefused", "replayMemoryRefused"];
 function authority(value: unknown, expectedContract: "AV2" | "AV3" = "AV2"): Authority {
   const ids = ["accountId", "explorerId", "relationshipId", "guideId", "practiceId", "organizationId", "applicationSessionId"];
   const hasFormingMove = record(value) && Object.hasOwn(value, "formingAttentionMove");
+  // Memory step 2: the read adds memoryEvidence beside compassEvidence whenever a conversation exists. The key is
+  // allowed only under AV3; when it is absent there is no memory section, exactly as for null.
+  const hasMemoryEvidence = expectedContract === "AV3" && record(value) && Object.hasOwn(value, "memoryEvidence");
+  // Failed-Send fix: the two marks are allowed only under AV3 and only as exactly true, because the database sends
+  // each only when true. They are not authorization facts: both are left out of what is returned, so that the
+  // comparison of the facts in the final read stays stable. Without this allowance the strict key list below
+  // refused every Send that followed a Send closed as memory_refused.
+  const refusedMarks = expectedContract === "AV3" && record(value)
+    ? MEMORY_REFUSED_MARKS.filter(key => Object.hasOwn(value, key)) : [];
   if (!record(value) || !exact(value, [...ids, "applicationSessionExpiresAt", "relationshipStatus", "onboardingStatus",
     "adultAffirmation", "authorizationVersion", "onboarding", "requiredConsentDocumentIds",
-    ...(hasFormingMove ? ["formingAttentionMove"] : []), ...(expectedContract === "AV3" ? ["compassEvidence"] : [])]) ||
+    ...(hasFormingMove ? ["formingAttentionMove"] : []), ...(expectedContract === "AV3" ? ["compassEvidence"] : []),
+    ...(hasMemoryEvidence ? ["memoryEvidence"] : []), ...refusedMarks]) ||
+    !refusedMarks.every(key => value[key] === true) ||
     !ids.every((key) => typeof value[key] === "string" && UUID.test(value[key] as string)) ||
     !["active", "paused"].includes(value.relationshipStatus as string) || value.onboardingStatus !== "active" ||
     value.adultAffirmation !== true || typeof value.authorizationVersion !== "string" ||
@@ -122,7 +149,12 @@ function authority(value: unknown, expectedContract: "AV2" | "AV3" = "AV2"): Aut
       if (entry.pointId !== null) points.add(entry.pointId as string);
     }
   }
-  return structuredClone(value) as Authority;
+  // Strict, like compassEvidence: null is accepted, a malformed value refuses the whole context.
+  if (hasMemoryEvidence) {
+    try { parseExplorerMemoryEvidence(value.memoryEvidence); } catch { invalid(); }
+  }
+  return Object.fromEntries(Object.entries(structuredClone(value))
+    .filter(([key]) => !refusedMarks.includes(key))) as Authority;
 }
 function configuration(value: ExplorerConversationContextConfiguration): ExplorerConversationContextConfiguration {
   if (!record(value) || !exact(value, ["methodologyContextPackVersionId", "promptVersion", "instructionVersion", "roleVersion",
@@ -253,6 +285,70 @@ function compassContext(state: ConversationState, formingMove: Authority["formin
       ...(state.waypointDraft === null ? [] : [state.waypointDraft.id]), ...(offer === null ? [] : [offer.id])],
   };
 }
+// Memory step 2: this conversation's memory section (INTERFACE_SPEC section 4; the database rebuilds it and compares
+// everything exactly except each label, which must be a non-empty beginning of the stored label). Notes carry no
+// text. Every open stop is always listed, in order, none dropped: when the whole labels do not fit the 1,000-token
+// allowance they are shortened to equal shares.
+// Fix round (Paul's decision 4(2)): when the labels cannot fit even shortened, the section is still built, with every
+// label cut to its first character, and marked overAllowance. That context exists only so that prepare can save the
+// Explorer's message and count the Send; the composition makes no AI call for it and settles the Send as a failed
+// reply. It is never sent.
+//
+// The counter is a capability supplied to the builder (explorerMemoryTokenCount.ts, the only module that imports the
+// approved token-counting library; the server composition passes its fitExplorerMemoryLabels). This file keeps its
+// closed list of imports. Without the counter no memory section can be built: a conversation with memory evidence
+// then gets no context at all, never an uncounted one. What the counter returns is checked again here: one label
+// per stop, each a non-empty beginning of the stored label, null exactly where the stored label is null.
+export const EXPLORER_MEMORY_OUTSTANDING_COUNTING_REFERENCE = "s999";
+export type ExplorerMemoryLabelFitter = (stops: readonly Readonly<{ ref: string; label: string | null }>[]) =>
+  Readonly<{ labels: readonly (string | null)[]; overAllowance?: boolean }>;
+function memoryContext(state: ConversationState, evidence: ExplorerMemoryEvidence, fitLabels: ExplorerMemoryLabelFitter | undefined) {
+  const history = state.messages.slice(-24);
+  const refs = history.flatMap((message, order) => message.role === "explorer" ? [{ ref: "h" + order, id: message.id }] : []);
+  const sourceRefs = (messageIds: readonly string[]) => refs.filter(ref => messageIds.includes(ref.id)).map(ref => ref.ref);
+  // A listed note, and a candidate of a pending clarification, rest only on messages of this conversation: the
+  // evidence is one conversation's and nothing from another conversation is accepted here.
+  const candidates = evidence.stops.flatMap(stop => stop.candidates ?? []);
+  if ([...evidence.notes, ...candidates].some(item => item.sourceMessageIds.some(id => !state.messages.some(message => message.id === id)))) invalid();
+  if (typeof fitLabels !== "function") invalid();
+  let fit: ReturnType<ExplorerMemoryLabelFitter>;
+  // The counter throws only for input it cannot count: then nothing is built.
+  // Round 8 (Paul's case A): the labels of the outstanding requests share the same allowance. Each is counted as
+  // one more line, after the stops, as if it had the reference s999 (the costliest reference a stop can have under
+  // the ceiling of stop number 999): a stand-in for counting only, never sent. So 166 open stops, recorded and
+  // outstanding together, always fit (166 lines of at most 6 tokens).
+  const lines = [...evidence.stops.map(stop => ({ ref: stop.ref, label: stop.label })),
+    ...evidence.outstanding.map(request => ({ ref: EXPLORER_MEMORY_OUTSTANDING_COUNTING_REFERENCE, label: request.label }))];
+  try { fit = fitLabels(lines); } catch { return invalid(); }
+  if (fit === null || typeof fit !== "object" || !Array.isArray(fit.labels) || fit.labels.length !== lines.length ||
+      lines.some((line, index) => {
+        const label: unknown = fit.labels[index];
+        return line.label === null ? label !== null
+          : typeof label !== "string" || label.length === 0 || label !== label.trim() || !line.label.startsWith(label);
+      })) invalid();
+  return {
+    section: {
+      version: EXPLORER_MEMORY_CONTEXT_VERSION,
+      notes: evidence.notes.map(note => ({ id: note.id, version: note.version, whoseWords: note.whoseWords,
+        highlight: note.highlight, state: note.state, notImportant: note.notImportant,
+        sourceRefs: sourceRefs(note.sourceMessageIds) })),
+      stops: evidence.stops.map((stop, index) => ({ ref: stop.ref, kind: stop.kind, scope: stop.scope,
+        topicId: stop.topicId, label: fit.labels[index],
+        candidates: stop.candidates === null ? null
+          : stop.candidates.map(candidate => ({ id: candidate.id, sourceRefs: sourceRefs(candidate.sourceMessageIds) })) })),
+      // Round 8: data only (no id, no reference); a label may be shortened like a stop's, an entry is never dropped.
+      outstanding: evidence.outstanding.map((request, index) => ({ kind: request.kind, scope: request.scope,
+        topicId: request.topicId, label: fit.labels[evidence.stops.length + index] })),
+      question: evidence.question === null ? null : { id: evidence.question.id, kind: evidence.question.kind,
+        stopRef: evidence.question.stopRef, noteId: evidence.question.noteId },
+    },
+    // Anything but an explicit false-or-absent from the counter keeps the context from being sent.
+    overAllowance: fit.overAllowance !== undefined && fit.overAllowance !== false,
+    messageSourceIds: [...new Set([...evidence.notes, ...candidates].flatMap(item => item.sourceMessageIds))],
+    sourceIds: [...new Set([...evidence.notes.map(note => note.id), ...evidence.stops.map(stop => stop.id),
+      ...candidates.map(candidate => candidate.id), ...(evidence.question === null ? [] : [evidence.question.id])])],
+  };
+}
 
 type SharedContextBuilder = (turn: Parameters<ExplorerConversationContextBuilder>[0] &
   Partial<Pick<Parameters<PrivateExplorerConversationContextBuilder>[0], "mode">>) => ReturnType<ExplorerConversationContextBuilder>;
@@ -263,6 +359,9 @@ function validatePrivateMode(authorizationContract: "AV2" | "AV3", mode: unknown
 type ConversationContextBuilderInput = {
   repository: Pick<ExplorerConversationDependencies["repository"], "read">;
   configuration: ExplorerConversationContextConfiguration;
+  // Memory step 2: the token counter for the recognition labels (see memoryContext above). Optional only so that
+  // builders for conversations without memory evidence are created as before.
+  fitMemoryLabels?: ExplorerMemoryLabelFitter;
 };
 function createConversationContextBuilder(input: ConversationContextBuilderInput,
   authorizationContract: "AV2" | "AV3",
@@ -281,9 +380,14 @@ function createConversationContextBuilder(input: ConversationContextBuilderInput
     // Classification-only AV3 omits the section and its sources before assembly and hashing; AV2 is unchanged.
     const compass = authorizationContract === "AV3" && mode === "classification_and_reply"
       ? compassContext(state, facts.formingAttentionMove, facts.compassEvidence ?? [], command) : undefined;
+    // Memory step 2: the memory section only beside the Compass section (so never in classification-only mode) and
+    // only when the read supplied memory evidence; null or absent evidence leaves the context exactly as before.
+    const memory = compass !== undefined && facts.memoryEvidence != null
+      ? memoryContext(state, facts.memoryEvidence, input.fitMemoryLabels) : undefined;
     const contextInput = {
       contractVersion: compass === undefined ? EXPLORER_CONVERSATION_CONTEXT_SELECTION_VERSION
-        : EXPLORER_PRIVATE_CONVERSATION_CONTEXT_SELECTION_VERSION,
+        : memory === undefined ? EXPLORER_PRIVATE_CONVERSATION_CONTEXT_SELECTION_VERSION
+        : EXPLORER_PRIVATE_MEMORY_CONVERSATION_CONTEXT_SELECTION_VERSION,
       aiRole: "solmind_virtual_guide", actorRoleContext: "explorer",
       explorerBinding: binding,
       globalPolicy: config.globalPolicy, roleBehavior: config.roleBehavior,
@@ -293,6 +397,7 @@ function createConversationContextBuilder(input: ConversationContextBuilderInput
       continuityCandidates: selectedFields.map((field, order) => ({ kind: "onboarding_answer",
         sourceId: facts.onboarding.responseId, order, ...binding, field, content: facts.onboarding.answers[field] })),
       ...(compass === undefined ? {} : { compassContext: compass.section }),
+      ...(memory === undefined ? {} : { memoryContext: memory.section }),
       currentSessionMessages: recent.map((message, order) => ({ messageId: message.id, order,
         explorerId: facts.explorerId, sessionId: ids.conversationId,
         role: message.role === "explorer" ? "explorer" : "solmind_virtual_guide", content: message.body })),
@@ -325,11 +430,15 @@ function createConversationContextBuilder(input: ConversationContextBuilderInput
     // Every record the context includes is listed: the current points and Waypoint heads join
     // the private sources (the database rebuilds the same set and refuses cross-kind reuse).
     const messageSources = [...new Set([ids.messageId, ...recent.map(message => message.id),
-      ...(compass?.messageSourceIds ?? [])])];
+      ...(compass?.messageSourceIds ?? []), ...(memory?.messageSourceIds ?? [])])];
+    // Memory step 2: note ids, stop ids and the question id join the sources as the Compass ids do; the notes'
+    // source messages joined the message sources above.
     const allSources = [facts.onboarding.responseId, config.methodologyContextPackVersionId,
-      ...messageSources, ...(compass?.sourceIds ?? [])];
+      ...messageSources, ...(compass?.sourceIds ?? []), ...(memory?.sourceIds ?? [])];
     const sourceIds = explorerContextSourceIds(allSources);
-    return Object.freeze({ request: composed.conversationRequest, evidence: Object.freeze({
+    return Object.freeze({ request: composed.conversationRequest,
+      // Fix round: set only when the memory labels cannot fit; such a context is recorded and never sent.
+      ...(memory?.overAllowance === true ? { memoryLabelsOverAllowance: true as const } : {}), evidence: Object.freeze({
       p_context_source_ids: Object.freeze(sourceIds), p_authorization_version: facts.authorizationVersion,
       p_intake_response_set_id: facts.onboarding.responseId,
       p_methodology_context_pack_version_id: config.methodologyContextPackVersionId,
@@ -383,6 +492,8 @@ type GovernedConversationContextBuilderInput = {
   packId: string;
   expectedScope: EffectiveMethodologyScope;
   methodologySource: EffectiveMethodologySource;
+  // Memory step 2: the token counter for the recognition labels, passed on to the assembling builder.
+  fitMemoryLabels?: ExplorerMemoryLabelFitter;
 };
 function createGovernedConversationContextBuilder(input: GovernedConversationContextBuilderInput,
   authorizationContract: "AV2" | "AV3",
@@ -415,6 +526,7 @@ function createGovernedConversationContextBuilder(input: GovernedConversationCon
           ...config, methodologyContextPackVersionId: selected.versionId,
           methodologyContext: { version: `methodology:${selected.versionId}`, text: selected.contentMarkdown },
         },
+        ...(input.fitMemoryLabels === undefined ? {} : { fitMemoryLabels: input.fitMemoryLabels }),
       }, authorizationContract);
       const context = await build(turn);
       // S03C has just reread authority/history. Re-resolve methodology before
@@ -422,7 +534,8 @@ function createGovernedConversationContextBuilder(input: GovernedConversationCon
       // cross-transaction race, including a change after this final read.
       const current = await load();
       if (JSON.stringify(current) !== JSON.stringify(selected)) invalid();
-      return Object.freeze({ request: context.request, evidence: Object.freeze({
+      return Object.freeze({ request: context.request,
+        ...(context.memoryLabelsOverAllowance === true ? { memoryLabelsOverAllowance: true as const } : {}), evidence: Object.freeze({
         ...context.evidence,
         p_methodology_context_pack_id: selected.packId,
         p_methodology_content_sha256: selected.contentSha256,

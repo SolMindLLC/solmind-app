@@ -1022,7 +1022,7 @@ describe("connected Explorer conversation screen", () => {
     expect(/<button\b[^>]*disabled=""[^>]*type="submit"/.test(unavailable)).toBe(true);
     const heldField = /<textarea\b[^>]*>/.exec(unavailable)?.[0] ?? "";
     expect(attribute(heldField, "aria-describedby")).toBe("conversation-availability");
-    expect(unavailable).toContain("The SolMind Virtual Guide is unavailable.");
+    expect(unavailable).toContain("send a message right now. You can review saved messages");
   });
 
   it("CC15 a hard-stop pause notice is an alert with the server's text, without the temporary-assistance sentence, and Send stays usable", () => {
@@ -1033,7 +1033,7 @@ describe("connected Explorer conversation screen", () => {
     expect(paused).not.toContain("This assistance is temporary and is not a saved conversation reply.");
     const send = /<button\b[^>]*type="submit"[^>]*>/.exec(paused)?.[0] ?? "";
     expect(/\sdisabled=""/.test(send)).toBe(false);
-    expect(paused).not.toContain("The SolMind Virtual Guide is unavailable.");
+    expect(paused).not.toContain("send a message right now. You can review saved messages");
     const support = render(view({ assistance: { kind: "support", body: "Synthetic support.", persisted: false } }));
     expect(support).toContain("This assistance is temporary and is not a saved conversation reply.");
   });
@@ -1047,7 +1047,7 @@ describe("connected Explorer conversation screen", () => {
     expect(textOf(html)).toContain(EXPLORER_FAILED_REPLY_RETRY_DRAFT);
     expect(html).not.toContain("This assistance is temporary and is not a saved conversation reply.");
     expect(html).toContain('role="alert"');
-    expect(html).not.toContain("The SolMind Virtual Guide is unavailable.");
+    expect(html).not.toContain("send a message right now. You can review saved messages");
     expect(/<textarea\b[^>]*>([^<]*)<\/textarea>/.exec(html)?.[1]).toBe(draft);
     expect(textOf(html)).toContain(draft);
     const send = /<button\b[^>]*type="submit"[^>]*>/.exec(html)?.[0] ?? "";

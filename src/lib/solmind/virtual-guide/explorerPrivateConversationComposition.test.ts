@@ -44,7 +44,7 @@ function fixture(contextVersion?: string) {
   let policy: Record<string, unknown> = { ...POLICY }; const order: string[] = [];
   const read = vi.fn(async (): Promise<ExplorerPrivateReadRow> => { order.push("read"); return { outcome: "ok", conversation_state: current,
     authority_context: { explorerId: ID.explorer, authorizationVersion: "AV3:" + SHA }, policy_state: policy }; });
-  const ensure = vi.fn(async (_parameters: ExplorerPrivateEnsureParameters): Promise<ExplorerPrivateRpcRow> => { order.push("ensure"); current = state(ID.conversation);
+  const ensure = vi.fn<(parameters: ExplorerPrivateEnsureParameters) => Promise<ExplorerPrivateRpcRow>>(async () => { order.push("ensure"); current = state(ID.conversation);
     return { outcome: "created", conversation_state: current, authority_context: { explorerId: ID.explorer, authorizationVersion: "AV3:" + SHA }, policy_state: policy }; });
   const observe = vi.fn(async (): Promise<ExplorerPrivateRpcRow> => { order.push("observe"); return { outcome: "ok", policy_state: policy }; });
   const prepare = vi.fn(async (parameters: ExplorerPrivatePrepareParameters): Promise<ExplorerPrivateRpcRow> => {
@@ -2093,7 +2093,10 @@ describe("Crisis checks omit saved Compass context before preparation", () => {
 });
 
 // Correction D-12 (2026-11-09): one overall deadline per Send, from the model's reply limit (Luna 60 s): setup
-// allowance 25 s + reply 60 s + saving reserve 15 s = 100 s; setup steps and the reply end by 85 s (REV341b finding 3).
+// allowance 25 s + reply 60 s + saving reserve 25 s = 110 s; setup steps and the reply end by 85 s (REV341b finding 3).
+// The reserve was 15 s and the total 100 s until piece B5 of the failed-Send build (2026-12-04; Paul's answer 1c,
+// "Add the time"): the times below that end at the overall deadline moved by 10 s, and readiness, which ends before
+// the reserve of the ceiling, from 105 s to 95 s. The 85 s did not move.
 describe("D-12 overall Send deadline", () => {
   const sleep = (milliseconds: number) => new Promise<void>(resolve => { setTimeout(resolve, milliseconds); });
   type BuildInput = Parameters<NonNullable<ExplorerPrivateConversationDependencies["buildContext"]>>[0];
@@ -2178,7 +2181,7 @@ describe("D-12 overall Send deadline", () => {
     const f = fixture(); f.settle.mockImplementation(() => new Promise(() => undefined));
     const pending = commandExplorerPrivateConversation({ command: send(), dependencies: f.dependencies });
     const seen = watch(pending);
-    await vi.advanceTimersByTimeAsync(99_999);
+    await vi.advanceTimersByTimeAsync(109_999);
     expect(seen.done).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     const output = await pending;
@@ -2199,8 +2202,8 @@ describe("D-12 overall Send deadline", () => {
   });
 
   // Every step the Send awaits ends by its deadline even when the port never answers (review of D-12, finding 4):
-  // before readiness the ceiling (120 s, readiness itself 105 s), setup steps and prepare the reserve (85 s), and the
-  // rest the overall deadline (100 s).
+  // before readiness the ceiling (120 s, readiness itself 95 s), setup steps and prepare the reserve (85 s), and the
+  // rest the overall deadline (110 s).
   const hang = () => new Promise<never>(() => undefined);
   function nth<A extends unknown[], R>(call: number, original: (...args: A) => Promise<R>) {
     let calls = 0;
@@ -2210,21 +2213,21 @@ describe("D-12 overall Send deadline", () => {
   const hangs: ReadonlyArray<readonly [string, number, (f: ReturnType<typeof fixture>) => ExplorerPrivateConversationDependencies]> = [
     ["sign-in", 120_000, f => ({ ...f.dependencies, authenticate: nth(1, f.dependencies.authenticate) })],
     ["the first read", 120_000, f => { f.read.mockImplementation(nth(1, f.read.getMockImplementation()!)); return f.dependencies; }],
-    ["readiness", 105_000, f => { f.resolve.mockImplementation(nth(1, f.resolve.getMockImplementation()!)); return f.dependencies; }],
+    ["readiness", 95_000, f => { f.resolve.mockImplementation(nth(1, f.resolve.getMockImplementation()!)); return f.dependencies; }],
     ["the pause read", 85_000, f => { f.pause.mockImplementation(nth(1, f.pause.getMockImplementation()!)); return f.dependencies; }],
     ["ensure", 85_000, f => { f.ensure.mockImplementation(nth(1, f.ensure.getMockImplementation()!)); return f.dependencies; }],
     ["observe", 85_000, f => { f.observe.mockImplementation(nth(1, f.observe.getMockImplementation()!)); return f.dependencies; }],
     ["the context-source read", 85_000, f => { f.read.mockImplementation(nth(2, f.read.getMockImplementation()!)); return f.dependencies; }],
     ["prepare", 85_000, f => { f.prepare.mockImplementation(nth(1, f.prepare.getMockImplementation()!)); return f.dependencies; }],
-    ["settle", 100_000, f => { f.settle.mockImplementation(nth(1, f.settle.getMockImplementation()!)); return f.dependencies; }],
-    ["the exact-replay read after observe", 100_000, f => {
+    ["settle", 110_000, f => { f.settle.mockImplementation(nth(1, f.settle.getMockImplementation()!)); return f.dependencies; }],
+    ["the exact-replay read after observe", 110_000, f => {
       f.observe.mockResolvedValue({ outcome: "exact_replay" }); f.read.mockImplementation(nth(2, f.read.getMockImplementation()!)); return f.dependencies; }],
-    ["the pause read after a paused observe", 100_000, f => {
+    ["the pause read after a paused observe", 110_000, f => {
       f.observe.mockResolvedValue(PAUSED_ROW); f.pause.mockImplementation(nth(2, f.pause.getMockImplementation()!)); return f.dependencies; }],
-    ["the fresh read on a failure path", 100_000, f => {
+    ["the fresh read on a failure path", 110_000, f => {
       f.observe.mockResolvedValue({ outcome: "conflict", policy_state: POLICY });
       return { ...f.dependencies, authenticate: nth(2, f.dependencies.authenticate) }; }],
-    ["readiness after a failed reply", 100_000, f => {
+    ["readiness after a failed reply", 110_000, f => {
       f.generate.mockRejectedValue(new Error("Synthetic transport failure"));
       f.resolve.mockImplementation(nth(2, f.resolve.getMockImplementation()!)); return f.dependencies; }],
     // An exact replay of a failed reply found by the first read is checked again before the model is known, so the
@@ -2255,7 +2258,7 @@ describe("D-12 overall Send deadline", () => {
     f.settle.mockImplementation(() => hang()); f.signal.mockImplementation(() => hang());
     const pending = commandExplorerPrivateConversation({ command: send(), dependencies: f.dependencies });
     const seen = watch(pending);
-    await vi.advanceTimersByTimeAsync(100_999);
+    await vi.advanceTimersByTimeAsync(110_999);
     expect(seen.done).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     const output = await pending;

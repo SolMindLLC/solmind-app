@@ -12,21 +12,39 @@ afterEach(() => { vi.useRealTimers(); });
 describe("D-12 Send time limits", () => {
   const limits = [OPENAI_REPLY_LIMIT_MILLISECONDS.default, ...Object.values(OPENAI_REPLY_LIMIT_MILLISECONDS.models)];
   // The composition's numbers rest on the request factory's own alarms (src/lib/solmind/operations/
-  // explorerPrivateRequestBudgets.ts): prepare's must fit its allowance, and settlement's plus trusted rendering's two
-  // seconds must fit the saving reserve (review of D-12, finding 2).
-  it("keeps prepare's own alarm inside the prepare allowance and settlement's inside the reserve", async () => {
+  // explorerPrivateRequestBudgets.ts): prepare's must fit its allowance (review of D-12, finding 2). Since piece B5 of
+  // the failed-Send build (2026-12-04; Paul's answer 1c, "Add the time") the saving reserve must hold trusted
+  // rendering's two seconds (the composition's own alarm for it) and TWO saving steps, each using its whole alarm: a
+  // first saving step the database refuses for memory, then the closing write.
+  it("keeps prepare's own alarm inside the prepare allowance, and rendering plus two saving steps inside the reserve", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const hang = () => new Promise<never>(() => undefined);
     const wrapped = withExplorerPrivateRequestBudgets({ authenticate: hang,
       repository: { read: hang, ensure: hang, observe: hang, prepare: hang, settle: hang, pause: hang } } as unknown as ExplorerPrivateConversationDependencies);
-    const ended = { prepare: false, settle: false };
-    wrapped.repository.prepare({} as never).catch(() => { ended.prepare = true; });
-    wrapped.repository.settle({} as never).catch(() => { ended.settle = true; });
+    let prepareEnded = false;
+    wrapped.repository.prepare({} as never).catch(() => { prepareEnded = true; });
     await vi.advanceTimersByTimeAsync(EXPLORER_SEND_TIME_LIMITS.prepareAllowanceMilliseconds);
-    expect(ended.prepare).toBe(true);
-    await vi.advanceTimersByTimeAsync(EXPLORER_SEND_TIME_LIMITS.savingReserveMilliseconds - 2_000 -
-      EXPLORER_SEND_TIME_LIMITS.prepareAllowanceMilliseconds);
-    expect(ended.settle).toBe(true);
+    expect(prepareEnded).toBe(true);
+    // How long one saving step that never answers is waited for, measured on the wrapped port itself.
+    const savingStepAlarm = async () => {
+      let ended = false; const began = performance.now();
+      wrapped.repository.settle({} as never).catch(() => { ended = true; });
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(ended).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(ended).toBe(true);
+      return performance.now() - began;
+    };
+    // 2_000 mirrors trusted rendering's own alarm, a literal in explorerPrivateConversationComposition.ts
+    // (ownedCapability(..., 2000)); it is not exported, so a change there is not noticed here.
+    const RENDERING = 2_000;
+    const refused = await savingStepAlarm(), closing = await savingStepAlarm();
+    expect([refused, closing]).toEqual([10_000, 10_000]);
+    expect(RENDERING + refused + closing).toBeLessThanOrEqual(EXPLORER_SEND_TIME_LIMITS.savingReserveMilliseconds);
+    // The old reserve of 15 s held rendering and one saving step only.
+    expect(RENDERING + refused + closing).toBeGreaterThan(15_000);
+    // What is left over is for the reads after the closing write; it is not a promise that they fit.
+    expect(EXPLORER_SEND_TIME_LIMITS.savingReserveMilliseconds - RENDERING - refused - closing).toBe(3_000);
   });
   it("leaves prepare and a minimum reply window inside the setup allowance plus every model's reply limit", () => {
     for (const limit of limits) {
@@ -51,8 +69,12 @@ describe("D-12 Send time limits", () => {
   });
   it("uses the numbers shown to Paul for Luna", () => {
     expect(openAiReplyLimitMilliseconds(DEFAULT_OPENAI_MODEL)).toBe(60_000);
-    expect(explorerSendDeadlineMilliseconds(60_000)).toBe(100_000);
-    expect(EXPLORER_SEND_TIME_LIMITS).toEqual({ setupAllowanceMilliseconds: 25_000, savingReserveMilliseconds: 15_000,
+    // 110 s since piece B5 of the failed-Send build (2026-12-04; Paul's answer 1c): the saving reserve is 25 s, not
+    // 15 s. Setup and the reply still end 85 s after the Send starts, so the reply keeps its full 60 s.
+    expect(explorerSendDeadlineMilliseconds(60_000)).toBe(110_000);
+    expect(explorerSendDeadlineMilliseconds(60_000) - EXPLORER_SEND_TIME_LIMITS.savingReserveMilliseconds).toBe(85_000);
+    expect(EXPLORER_SEND_TIME_LIMITS.setupAllowanceMilliseconds + openAiReplyLimitMilliseconds(DEFAULT_OPENAI_MODEL)).toBe(85_000);
+    expect(EXPLORER_SEND_TIME_LIMITS).toEqual({ setupAllowanceMilliseconds: 25_000, savingReserveMilliseconds: 25_000,
       prepareAllowanceMilliseconds: 10_000, minimumReplyMilliseconds: 15_000,
       ceilingMilliseconds: 120_000, screenMarginMilliseconds: 10_000 });
     expect(EXPLORER_SEND_SCREEN_LIMIT_MILLISECONDS).toBe(130_000);

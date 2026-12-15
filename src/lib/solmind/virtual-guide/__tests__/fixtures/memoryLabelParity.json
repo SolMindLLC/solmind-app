@@ -1,0 +1,390 @@
+{
+ "version": "memory-label-parity.v1",
+ "cases": [
+  {
+   "name": "valid: ordinary",
+   "input": "the hospital stay",
+   "expected": "the hospital stay"
+  },
+  {
+   "name": "valid: one character",
+   "input": "x",
+   "expected": "x"
+  },
+  {
+   "name": "valid: exactly 80 characters",
+   "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expected": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "name": "valid: other scripts",
+   "input": "\u6bcd\u89aa\u306e\u5bb6 \ud55c\uad6d\uc5b4 \u0627\u0644\u0639\u0631\u0628\u064a\u0629",
+   "expected": "\u6bcd\u89aa\u306e\u5bb6 \ud55c\uad6d\uc5b4 \u0627\u0644\u0639\u0631\u0628\u064a\u0629"
+  },
+  {
+   "name": "valid: no-break space inside",
+   "input": "her\u00a0sister",
+   "expected": "her\u00a0sister"
+  },
+  {
+   "name": "valid: 40 astral characters (80 units)",
+   "input": "\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22",
+   "expected": "\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22"
+  },
+  {
+   "name": "valid: the fixed word itself",
+   "input": "Unnamed",
+   "expected": "Unnamed"
+  },
+  {
+   "name": "trim: spaces",
+   "input": "  padded  ",
+   "expected": "padded"
+  },
+  {
+   "name": "trim: tab and line feed",
+   "input": "\tpadded\n",
+   "expected": "padded"
+  },
+  {
+   "name": "trim: CR LF at the end",
+   "input": "padded\r\n",
+   "expected": "padded"
+  },
+  {
+   "name": "trim: lone CR at both ends",
+   "input": "\rpadded\r",
+   "expected": "padded"
+  },
+  {
+   "name": "trim: no-break space",
+   "input": "\u00a0padded\u00a0",
+   "expected": "padded"
+  },
+  {
+   "name": "trim: ideographic space U+3000",
+   "input": "\u3000padded\u3000",
+   "expected": "padded"
+  },
+  {
+   "name": "trim: U+FEFF at both ends",
+   "input": "\ufeffpadded\ufeff",
+   "expected": "padded"
+  },
+  {
+   "name": "trim: U+2028 at both ends",
+   "input": "\u2028padded\u2028",
+   "expected": "padded"
+  },
+  {
+   "name": "trim: U+2029 at both ends",
+   "input": "\u2029padded\u2029",
+   "expected": "padded"
+  },
+  {
+   "name": "trim: U+2000 to U+200A, U+1680, U+202F, U+205F",
+   "input": "\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205fpadded\u205f\u202f",
+   "expected": "padded"
+  },
+  {
+   "name": "trim: vertical tab and form feed",
+   "input": "\u000b\fpadded\f\u000b",
+   "expected": "padded"
+  },
+  {
+   "name": "trim then valid at exactly 80",
+   "input": "  bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  ",
+   "expected": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  {
+   "name": "cut 80: 81 characters",
+   "input": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "expected": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  },
+  {
+   "name": "cut 80: 200 characters",
+   "input": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "expected": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  },
+  {
+   "name": "cut 80: padded and long",
+   "input": "   eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee   ",
+   "expected": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  },
+  {
+   "name": "cut 80: a space at the 80th place",
+   "input": "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff tail that is cut away",
+   "expected": "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+  },
+  {
+   "name": "cut 80: spaces from the 70th to the 90th place",
+   "input": "ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg                     tail",
+   "expected": "ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg"
+  },
+  {
+   "name": "cut 80: LF after the 80th character",
+   "input": "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\nsecond line",
+   "expected": "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh"
+  },
+  {
+   "name": "cut 80: CR LF after the 80th character",
+   "input": "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\r\nsecond line",
+   "expected": "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh"
+  },
+  {
+   "name": "cut 80: U+2028 after the 80th character",
+   "input": "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii\u2028second line",
+   "expected": "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii"
+  },
+  {
+   "name": "cut 80: U+2029 after the 80th character",
+   "input": "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii\u2029second line",
+   "expected": "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii"
+  },
+  {
+   "name": "cut 80: LF exactly at the 81st place",
+   "input": "jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj\nx",
+   "expected": "jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj"
+  },
+  {
+   "name": "cut 80: U+2028 exactly at the 80th place (trimmed away)",
+   "input": "jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj\u2028x",
+   "expected": "jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj"
+  },
+  {
+   "name": "cut 40: LF between the 40th and the 80th character",
+   "input": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\nsecond line",
+   "expected": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+  },
+  {
+   "name": "cut 40: CR between the 40th and the 80th character",
+   "input": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\rsecond line",
+   "expected": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+  },
+  {
+   "name": "cut 40: CR LF between the 40th and the 80th character",
+   "input": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\r\nsecond line",
+   "expected": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+  },
+  {
+   "name": "cut 40: U+2028 between the 40th and the 80th character",
+   "input": "llllllllllllllllllllllllllllllllllllllllllllllllll\u2028second line",
+   "expected": "llllllllllllllllllllllllllllllllllllllll"
+  },
+  {
+   "name": "cut 40: U+2029 between the 40th and the 80th character",
+   "input": "llllllllllllllllllllllllllllllllllllllllllllllllll\u2029second line",
+   "expected": "llllllllllllllllllllllllllllllllllllllll"
+  },
+  {
+   "name": "cut 40: LF exactly at the 41st place",
+   "input": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\nx",
+   "expected": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+  },
+  {
+   "name": "cut 40: LF exactly at the 40th place (trimmed away)",
+   "input": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\nx",
+   "expected": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"
+  },
+  {
+   "name": "cut 40: a space at the 40th place and a line break later",
+   "input": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn and more\nsecond line",
+   "expected": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+  },
+  {
+   "name": "cut 40: 41 astral characters",
+   "input": "\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22",
+   "expected": "\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22"
+  },
+  {
+   "name": "cut 40: 80 astral characters",
+   "input": "\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22",
+   "expected": "\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22"
+  },
+  {
+   "name": "cut 40: 300 astral characters",
+   "input": "\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22",
+   "expected": "\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22"
+  },
+  {
+   "name": "cut 40: 70 ASCII then 20 astral (the first 80 are 90 units)",
+   "input": "oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22",
+   "expected": "oooooooooooooooooooooooooooooooooooooooo"
+  },
+  {
+   "name": "cut 40: 78 ASCII, one astral, then more (the first 80 characters are 81 units)",
+   "input": "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\ud83d\ude22qqq",
+   "expected": "pppppppppppppppppppppppppppppppppppppppp"
+  },
+  {
+   "name": "cut 40: 79 ASCII then astral characters (the first 80 are 81 units)",
+   "input": "ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22\ud83d\ude22",
+   "expected": "pppppppppppppppppppppppppppppppppppppppp"
+  },
+  {
+   "name": "cut 40: zero width space after the 40th character",
+   "input": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\u200btail",
+   "expected": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"
+  },
+  {
+   "name": "cut 80: zero width space after the 80th character",
+   "input": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\u200btail",
+   "expected": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"
+  },
+  {
+   "name": "cut 80: control character after the 80th character",
+   "input": "ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss\u0001",
+   "expected": "ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss"
+  },
+  {
+   "name": "cut 40: control character between the 40th and 80th",
+   "input": "ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss\u0001tail",
+   "expected": "ssssssssssssssssssssssssssssssssssssssss"
+  },
+  {
+   "name": "cut 40: tab between the 40th and 80th",
+   "input": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\ttail",
+   "expected": "tttttttttttttttttttttttttttttttttttttttt"
+  },
+  {
+   "name": "Unnamed: empty",
+   "input": "",
+   "expected": "Unnamed"
+  },
+  {
+   "name": "Unnamed: spaces only",
+   "input": "   ",
+   "expected": "Unnamed"
+  },
+  {
+   "name": "Unnamed: line feeds only",
+   "input": "\n\n",
+   "expected": "Unnamed"
+  },
+  {
+   "name": "Unnamed: U+2028 only",
+   "input": "\u2028",
+   "expected": "Unnamed"
+  },
+  {
+   "name": "Unnamed: U+2029 only",
+   "input": "\u2029",
+   "expected": "Unnamed"
+  },
+  {
+   "name": "Unnamed: LF inside the first 40",
+   "input": "two\nlines",
+   "expected": "Unnamed"
+  },
+  {
+   "name": "Unnamed: CR LF inside the first 40",
+   "input": "two\r\nlines",
+   "expected": "Unnamed"
+  },
+  {
+   "name": "Unnamed: lone CR inside the first 40",
+   "input": "two\rlines",
+   "expected": "Unnamed"
+  },
+  {
+   "name": "Unnamed: U+2028 inside the first 40",
+   "input": "two\u2028lines",
+   "expected": "Unnamed"
+  },
+  {
+   "name": "Unnamed: U+2029 inside the first 40",
+   "input": "two\u2029lines",
+   "expected": "Unnamed"
+  },
+  {
+   "name": "Unnamed: tab inside the first 40",
+   "input": "two\twords",
+   "expected": "Unnamed"
+  },
+  {
+   "name": "Unnamed: vertical tab inside",
+   "input": "two\u000bwords",
+   "expected": "Unnamed"
+  },
+  {
+   "name": "Unnamed: control U+0001 inside",
+   "input": "a\u0001b",
+   "expected": "Unnamed"
+  },
+  {
+   "name": "Unnamed: U+007F inside",
+   "input": "a\u007fb",
+   "expected": "Unnamed"
+  },
+  {
+   "name": "Unnamed: U+0085 inside",
+   "input": "a\u0085b",
+   "expected": "Unnamed"
+  },
+  {
+   "name": "Unnamed: zero width space U+200B inside",
+   "input": "a\u200bb",
+   "expected": "Unnamed"
+  },
+  {
+   "name": "Unnamed: zero width joiner U+200D inside",
+   "input": "a\u200db",
+   "expected": "Unnamed"
+  },
+  {
+   "name": "Unnamed: U+202E inside",
+   "input": "a\u202eb",
+   "expected": "Unnamed"
+  },
+  {
+   "name": "Unnamed: U+2060 inside",
+   "input": "a\u2060b",
+   "expected": "Unnamed"
+  },
+  {
+   "name": "Unnamed: U+2066 inside",
+   "input": "a\u2066b",
+   "expected": "Unnamed"
+  },
+  {
+   "name": "Unnamed: U+FEFF inside",
+   "input": "a\ufeffb",
+   "expected": "Unnamed"
+  },
+  {
+   "name": "probe: soft hyphen U+00AD inside (kept on this side)",
+   "input": "co\u00adoperate",
+   "expected": "co\u00adoperate"
+  },
+  {
+   "name": "probe: left-to-right mark U+200E inside (kept on this side)",
+   "input": "a\u200eb",
+   "expected": "a\u200eb"
+  },
+  {
+   "name": "probe: U+061C inside (kept on this side)",
+   "input": "a\u061cb",
+   "expected": "a\u061cb"
+  },
+  {
+   "name": "probe: combining mark after a letter",
+   "input": "cafe\u0301",
+   "expected": "cafe\u0301"
+  },
+  {
+   "name": "probe: U+180E at both ends (not white space on this side)",
+   "input": "\u180epadded\u180e",
+   "expected": "\u180epadded\u180e"
+  },
+  {
+   "name": "probe: U+0085 at both ends (not trimmed, so Unnamed on this side)",
+   "input": "\u0085padded\u0085",
+   "expected": "Unnamed"
+  },
+  {
+   "name": "probe: U+200B at both ends (not trimmed, so Unnamed on this side)",
+   "input": "\u200bpadded\u200b",
+   "expected": "Unnamed"
+  }
+ ]
+}

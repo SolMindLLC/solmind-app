@@ -677,8 +677,9 @@ function ConversationAlerts({ view, actions, errorRef, retryRef, signInRef, cont
       {view.assistance !== null ? (
         <div className={joinClasses(ALERT_CLASS, "mt-3")} role="alert">
           <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{view.assistance.body}</p>
-          {/* Pause and retry notices already explain what happened to the reply. */}
-          {view.assistance.kind === "paused" || view.assistance.kind === "reply_failed" ? null : (
+          {/* Pause, retry and memory-refusal notices already explain what happened to the reply. */}
+          {view.assistance.kind === "paused" || view.assistance.kind === "reply_failed" ||
+            view.assistance.kind === "memory_refused" ? null : (
             <p>This assistance is temporary and is not a saved conversation reply.</p>
           )}
         </div>
@@ -953,14 +954,13 @@ function ConnectedComposer({ view, actions, composerRef, transcriptRef, dialogOp
     <div className="grid gap-3 rounded-b-[15px] border-t border-amber-200/15 bg-[#12100b] px-3 py-3 sm:px-5" data-composer-bar="">
       {view.sendUnavailable ? (
         <p className={NOTICE_CLASS} id={AVAILABILITY_ID}>
-          The {SOLMIND_TERMS.virtualGuide} is unavailable. You can review saved messages and work with your saved Compass and
-          Waypoints.
+          You can&apos;t send a message right now. You can review saved messages and work with your saved Compass and Waypoints.
         </p>
       ) : null}
       {view.atMessageCapacity ? (
         <p className={NOTICE_CLASS} id={CAPACITY_ID}>
-          This conversation has reached its saved-message limit. You can still review messages and work with your Compass
-          and Waypoints.
+          There isn&apos;t room for another message and its reply. You can still review messages and work with your Compass and
+          Waypoints.
         </p>
       ) : null}
       <form className="grid gap-2" onSubmit={actions.onSend}>

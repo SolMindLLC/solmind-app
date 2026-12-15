@@ -675,8 +675,8 @@ select is((select outcome from pg_temp.inspect()),'clear','S3: the empty saved C
 -- conversation); it inspects clear, and the deployed inspector's bound is exactly 3 to 103, as prepare's.
 select is((select count(*)::integer from pg_proc p join pg_namespace n on n.oid=p.pronamespace
     where n.nspname='ai' and p.proname='solmind_inspect_explorer_context_v3'
-      and strpos(p.prosrc,'pg_catalog.cardinality(p_context_source_ids) not between 3 and 169')>0),1,
-  'Offers: the deployed inspector bounds its source ids between 3 and 169');
+      and strpos(p.prosrc,'pg_catalog.cardinality(p_context_source_ids) not between 3 and 600')>0),1,
+  'Memory step 2: the deployed inspector bounds its source ids between 3 and 600 (a conversation''s notes, stops and question are sources too)');
 select is((select count(*)::integer from pg_proc p join pg_namespace n on n.oid=p.pronamespace
     where n.nspname='ai' and p.proname='solmind_inspect_explorer_context_v3'
       and strpos(p.prosrc,'between 3 and 103')>0),0,

@@ -28,9 +28,11 @@ async function bounded<T>(operation: (signal: AbortSignal) => Promise<T>, millis
  * Real provider observation, rendering and failure signal retain their separate
  * owners: the model's reply limit (shortened by the Send's overall deadline since
  * correction D-12, 2026-11-09), 2s and 1s. Prepare's limit here must stay within
- * EXPLORER_SEND_TIME_LIMITS.prepareAllowanceMilliseconds and settlement's within the
- * saving reserve (explorerSendTimeLimits.test.ts). This does not sandbox synchronous
- * injected code.
+ * EXPLORER_SEND_TIME_LIMITS.prepareAllowanceMilliseconds. Settlement's limit, twice (a
+ * saving step the database refuses for memory, then the closing write; piece B5 of
+ * the failed-Send build, 2026-12-04), plus trusted rendering's 2s must stay within
+ * the saving reserve (explorerSendTimeLimits.test.ts). This does not sandbox
+ * synchronous injected code.
  */
 export function withExplorerPrivateRequestBudgets(dependencies: ExplorerPrivateConversationDependencies): ExplorerPrivateConversationDependencies {
   const source = dependencies.repository;
@@ -69,5 +71,7 @@ export function withExplorerPrivateRequestBudgets(dependencies: ExplorerPrivateC
     ...(dependencies.operationalSignal === undefined ? {} : { operationalSignal: dependencies.operationalSignal }),
     // Synchronous and returns no Promise, so it passes through unwrapped.
     ...(dependencies.sendCapacityAvailable === undefined ? {} : { sendCapacityAvailable: dependencies.sendCapacityAvailable }),
+    // Memory step 2, round 3: synchronous too, passes through unwrapped.
+    ...(dependencies.safeMemoryLabel === undefined ? {} : { safeMemoryLabel: dependencies.safeMemoryLabel }),
   });
 }

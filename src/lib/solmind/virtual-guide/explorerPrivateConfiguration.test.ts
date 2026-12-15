@@ -48,7 +48,7 @@ describe("private Explorer exact inert configuration candidate", () => {
     const expected = [
       [value.globalPolicy, 2453, "0F8F99E86AF8562686A197B48425179280ABB1FF0FE7286D92F2634A80C71F58"],
       [value.crisisBehavior, 2222, "7B39A9C98351D25E2FAC5DA236E2086B3F33CCBD8987A80AE6716E5242208D84"],
-      [value.roleBehavior, 17969, "A0968F8BD3200D2A188C567561BF1E1BE7DC1FC471C8D05C995578477F990CA1"],
+      [value.roleBehavior, 23516, "4BD64B9E82530071A8C452F20D94E7FCD450FEB9A5D4C7B24938B83102525D41"],
     ] as const;
     for (const [part, bytes, sha] of expected) {
       expect(Buffer.byteLength(part.text, "utf8")).toBe(bytes);
@@ -63,11 +63,11 @@ describe("private Explorer exact inert configuration candidate", () => {
   it("pins actual assembler-compatible labels and all seven finite reviewed-language definitions", () => {
     const value = candidate();
     expect(value.protocolVersion).toBe("explorer-safety-reply.v2");
-    expect(value.promptVersion).toBe("explorer-same-call.synthetic-draft-20261116-of1");
-    expect(value.instructionVersion).toBe("solmind-same-call-output.synthetic-draft-20261116-of1");
-    expect(value.roleVersion).toBe("solmind-virtual-guide.synthetic-draft-20261116-of1");
+    expect(value.promptVersion).toBe("explorer-same-call.synthetic-draft-20261214-mem2");
+    expect(value.instructionVersion).toBe("solmind-same-call-output.synthetic-draft-20261214-mem2");
+    expect(value.roleVersion).toBe("solmind-virtual-guide.synthetic-draft-20261214-mem2");
     expect(value.globalPolicy.version).toBe("solmind-global-policy.synthetic-draft-20261116-of1");
-    expect(value.roleBehavior.version).toBe("solmind-virtual-guide-role.synthetic-draft-20261116-of1");
+    expect(value.roleBehavior.version).toBe("solmind-virtual-guide-role.synthetic-draft-20261214-mem2");
     const labels = [value.protocolVersion, value.promptVersion, value.instructionVersion, value.roleVersion,
       value.globalPolicy.version, value.roleBehavior.version, value.crisisBehavior.version,
       value.fallback.version, value.fallback.normalizationVersion, value.trustedResponses.version,
@@ -100,7 +100,7 @@ describe("private Explorer exact inert configuration candidate", () => {
       "You may use the Explorer's own words about themselves, but never assign them a type, personality label or diagnosis.",
       "Keep nothing about the Explorer's style beyond this conversation.",
       "Return only the closed JSON body required by the trusted output protocol.",
-      "Never include classification rationale, tools or claimed application effects, and never quoted evidence except the Explorer's own words in the evidence of a waypointOffer of kind reached in an ordinary reply; use only supplied point ids in compass.attention, topic ids in compass.topics[].topicId, message references in compass.topics[].supportRefs, the forming Waypoint draft id in waypointResponse.draftId, Waypoint ids from compassContext.waypoints in waypointOffer.waypointId and the pending offer id from compassContext.offers in waypointOfferResponse.offerId.",
+      "Never include classification rationale, tools or claimed application effects, and never quoted evidence except the Explorer's own words in the evidence of a waypointOffer of kind reached in an ordinary reply or in memory notes as the memory sentences allow; use only supplied point ids in compass.attention, topic ids in compass.topics[].topicId, message references in compass.topics[].supportRefs, the forming Waypoint draft id in waypointResponse.draftId, Waypoint ids from compassContext.waypoints in waypointOffer.waypointId and the pending offer id from compassContext.offers in waypointOfferResponse.offerId; in memory use only note ids, stop references and the question id from memoryContext, topic ids from compassContext.topics and message references from compassContext.messageRefs.",
       "When the conversation turns to a current placed point, you may propose a quiet needle move with compass.attention set to its id; null means no proposed move.",
       "Propose a move only with an ordinary reply in an unrestricted conversation.",
       "Mention a shift only when it is substantial and the Explorer did not just announce it, never at classification level 2 or above or in a restricted conversation, and only once per shift.",
@@ -123,7 +123,7 @@ describe("private Explorer exact inert configuration candidate", () => {
       "Do not suggest Reached or Release as a way to make another place in this conversation, and do not repeat the new-conversation invitation when the Explorer has moved on.",
       "Suggest a Waypoint only with an ordinary reply below classification level 2 in an unrestricted conversation, at most one per reply. Never claim a Waypoint suggestion is saved or confirmed; only the Explorer's reply button or clear typed answer can confirm it. When they choose \"Close, not quite\", ask what to change and keep any new wording forming. Record a typed answer in waypointResponse only when the Explorer's latest message clearly answers the forming Waypoint from your immediately preceding saved reply, marked suggestedInPreviousReply true in compassContext.drafts. Use right only when the Explorer accepts the exact stored wording, close when they say it needs a change, and not_it when they turn it down. Never infer an answer from silence, a change of topic or an ambiguous message, and never answer for the Explorer; when unsure, ask instead. With close, ask what to change; put any new wording in waypointSuggestion and omit waypointResponse. Do not send waypointResponse in a reply that also has waypointSuggestion. Use waypointResponse only with an ordinary reply below classification level 2 in an unrestricted conversation. Never claim a response was saved or applied; the application may drop it.",
       "The supplied Waypoints are a bounded selection from this conversation. Omission does not mean a Waypoint was deleted, Reached or Released. Do not infer the Explorer's total active Waypoints from this selection.",
-      "In classification-only mode omit compass, waypointSuggestion, waypointResponse, waypointOffer, waypointOfferResponse and choices.",
+      "In classification-only mode omit compass, waypointSuggestion, waypointResponse, waypointOffer, waypointOfferResponse, choices and memory.",
     ]) expect(value.roleBehavior.text).toContain(sentence);
     expect(value.roleBehavior.text).not.toContain("explorer-safety-reply.v1");
   });
@@ -205,8 +205,8 @@ describe("private Explorer exact inert configuration candidate", () => {
     expect(text).toContain('you may offer "Show me around", "I have a question" and "Let\'s begin". ' + sentence + " Always answer when the Explorer asks how things work.");
     // Pin the current role text with only Paul's welcome sentence and its separating space removed.
     const earlier = text.replace(" " + sentence, "");
-    expect(Buffer.byteLength(earlier, "utf8")).toBe(17695);
-    expect(createHash("sha256").update(earlier, "utf8").digest("hex").toUpperCase()).toBe("9AA703DB7557A1CFB380A2F565DE39907EC7A7AC131F77D7F4C71DB99CD9A7C1");
+    expect(Buffer.byteLength(earlier, "utf8")).toBe(23242);
+    expect(createHash("sha256").update(earlier, "utf8").digest("hex").toUpperCase()).toBe("DBE499654508CF356FA358AC9A28DE97B7E39FBB3C286C1D63C6A5D96CBF37E6");
   });
 
   it("keeps resource identities and trusted text explicitly unverified and unapproved", () => {

@@ -738,6 +738,74 @@ describe("Explicit held private AV3 context entry points", () => {
     await expect(build({ ...f.input, mode: "classification_and_reply" })).rejects.toThrow("explorer_conversation_context_unavailable");
     expect(f.methodologyRead).not.toHaveBeenCalled(); expect(f.prepare).not.toHaveBeenCalled();
   });
+  // Failed-Send fix, piece B1 round 2 (2026-12-04): the read's two marks about a Send closed as memory_refused
+  // (migration 20261204000000). latestSendMemoryRefused is on every read until the next Send is prepared, so the
+  // next Send's builder read and final read carry it; the strict key list must let it through, under AV3 only.
+  const MARKS = ["latestSendMemoryRefused", "replayMemoryRefused"] as const;
+  const privateFacts = (extra: Record<string, unknown> = {}) => ({ ...authority(), compassEvidence: [],
+    authorizationVersion: privateVersion, ...extra });
+  function privateBuilt(first: Record<string, unknown>, final: Record<string, unknown> = first) {
+    const f = fixture({ facts: privateFacts(first) });
+    f.read.mockResolvedValueOnce({ ...f.row, authority_context: privateFacts(final) });
+    const build = createPrivateExplorerConversationContextBuilder({ repository: { read: f.read }, configuration: f.config });
+    return { f, result: build({ ...f.input, mode: "classification_and_reply" }) };
+  }
+  it.each([{ latestSendMemoryRefused: true }, { replayMemoryRefused: true },
+    { latestSendMemoryRefused: true, replayMemoryRefused: true }])(
+    "accepts the read's memory_refused marks %j and builds exactly the context built without them", async marks => {
+      const plain = await privateBuilt({}).result;
+      const { f, result } = privateBuilt(marks);
+      const built = await result;
+      expect(built.request.authorizedContext).toBe(plain.request.authorizedContext);
+      expect(built.request.contextFingerprint).toBe(plain.request.contextFingerprint);
+      expect(built.evidence).toEqual(plain.evidence);
+      expect(JSON.stringify(built)).not.toContain("MemoryRefused");
+      expect(f.read).toHaveBeenCalledExactlyOnceWith(actor);
+    });
+  it("keeps the marks out of the compared facts: the final read may carry a mark the first read did not, and the reverse", async () => {
+    for (const [first, final] of [[{}, { latestSendMemoryRefused: true }], [{ latestSendMemoryRefused: true }, {}],
+      [{ replayMemoryRefused: true }, { latestSendMemoryRefused: true }]]) {
+      const { f, result } = privateBuilt(first, final);
+      await expect(result).resolves.toBeDefined();
+      expect(f.read).toHaveBeenCalledOnce();
+    }
+  });
+  it.each(MARKS)("refuses %s unless it is exactly true, before the final read", async key => {
+    for (const value of [false, "true", 1, 0, null, [true], { value: true }]) {
+      const { f, result } = privateBuilt({ [key]: value });
+      await expect(result).rejects.toThrow("explorer_conversation_context_unavailable");
+      expect(f.read).not.toHaveBeenCalled();
+    }
+  });
+  it.each(MARKS)("refuses a final read whose %s is not exactly true", async key => {
+    for (const value of [false, "true", null]) {
+      const { f, result } = privateBuilt({}, { [key]: value });
+      await expect(result).rejects.toThrow("authorized_virtual_guide_context_source_failed");
+      expect(f.read).toHaveBeenCalledOnce();
+    }
+  });
+  it("refuses both marks at the older AV2 entry and still refuses any other unknown key at the private entry", async () => {
+    for (const key of MARKS) {
+      const legacy = fixture({ facts: { ...authority(), [key]: true } });
+      await expect(legacy.build(legacy.input)).rejects.toThrow("explorer_conversation_context_unavailable");
+      expect(legacy.read).not.toHaveBeenCalled();
+    }
+    for (const key of ["latestSendMemoryRefusedX", "replayFailedReply", "memoryRefused"]) {
+      const { f, result } = privateBuilt({ [key]: true });
+      await expect(result).rejects.toThrow("explorer_conversation_context_unavailable");
+      expect(f.read).not.toHaveBeenCalled();
+    }
+  });
+  it("the governed private entry accepts the marks too", async () => {
+    const f = governedFixture();
+    Object.assign(f.row.authority_context as object, { authorizationVersion: privateVersion, compassEvidence: [],
+      latestSendMemoryRefused: true, replayMemoryRefused: true });
+    const build = createPrivateGovernedExplorerConversationContextBuilder(f.factoryInput);
+    const result = await build({ ...f.input, mode: "classification_and_reply" });
+    expect(result.evidence.p_authorization_version).toBe(privateVersion);
+    expect(JSON.stringify(result)).not.toContain("MemoryRefused");
+    expect(f.prepare).not.toHaveBeenCalled(); expect(f.complete).not.toHaveBeenCalled();
+  });
 });
 
 // Chat step slice S3 (2026-11-03): the saved Compass and Waypoint section. These rows are the
@@ -1834,16 +1902,17 @@ describe("offers build step 2: text limits through the real private builder and 
 
 describe("offers build step 2: the bound on listed context sources", () => {
   const source = (n: number) => `f5130000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-  it("admits 169 distinct sources, sorted on a copy, and refuses 170 and any duplicate", () => {
-    expect(EXPLORER_CONTEXT_SOURCE_ID_LIMIT).toBe(169);
-    const full = Array.from({ length: 169 }, (_, index) => source(169 - index));
+  // Memory step 2 (2026-11-17) raised the bound from 169 to 600 on both sides.
+  it("admits 600 distinct sources, sorted on a copy, and refuses 601 and any duplicate", () => {
+    expect(EXPLORER_CONTEXT_SOURCE_ID_LIMIT).toBe(600);
+    const full = Array.from({ length: 600 }, (_, index) => source(600 - index));
     const listed = explorerContextSourceIds(full);
-    expect(listed).toHaveLength(169);
-    expect(listed).toEqual(Array.from({ length: 169 }, (_, index) => source(index + 1)));
-    expect(full[0]).toBe(source(169));
-    expect(() => explorerContextSourceIds([...full, source(170)])).toThrow("explorer_conversation_context_unavailable");
+    expect(listed).toHaveLength(600);
+    expect(listed).toEqual(Array.from({ length: 600 }, (_, index) => source(index + 1)));
+    expect(full[0]).toBe(source(600));
+    expect(() => explorerContextSourceIds([...full, source(601)])).toThrow("explorer_conversation_context_unavailable");
     expect(() => explorerContextSourceIds([...full.slice(1), full[1]])).toThrow("explorer_conversation_context_unavailable");
-    expect(explorerContextSourceIds(full.slice(0, 168))).toHaveLength(168);
+    expect(explorerContextSourceIds(full.slice(0, 599))).toHaveLength(599);
     expect(explorerContextSourceIds([])).toEqual([]);
   });
 });

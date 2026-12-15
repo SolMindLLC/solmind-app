@@ -204,7 +204,7 @@ describe("provider-held pure Explorer exclusion matcher (synthetic data)", () =>
     { ...fixture(), expectedBinding: { ...BINDING, relationshipId: id(99) } },
     { ...fixture(), includedSourceIds: [id(4), id(4)] },
     { ...fixture(), includedSourceIds: [id(0xfeed).toUpperCase()] },
-    { ...fixture(), includedSourceIds: Array.from({ length: 257 }, (_, index) => id(index + 1000)) },
+    { ...fixture(), includedSourceIds: Array.from({ length: 601 }, (_, index) => id(index + 1000)) },
   ])("fails closed on malformed or mismatched supplied input: %#", input => { unavailable(input); });
 
   it.each([
@@ -223,7 +223,7 @@ describe("provider-held pure Explorer exclusion matcher (synthetic data)", () =>
 
   it("accepts the exact source-ID and index count boundaries", () => {
     const input = fixture(Array.from({ length: 128 }, (_, index) => entry("private_note", id(index + 2000))));
-    input.includedSourceIds = Array.from({ length: 256 }, (_, index) => id(index + 1000));
+    input.includedSourceIds = Array.from({ length: 600 }, (_, index) => id(index + 1000));
     expect(inspectExplorerContextExclusions(input)).toEqual({ status: "clear" });
   });
 

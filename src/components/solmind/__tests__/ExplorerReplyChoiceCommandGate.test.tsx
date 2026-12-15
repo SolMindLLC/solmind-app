@@ -8,6 +8,7 @@ import {
   parseExplorerConversationState,
   type ExplorerConversationState,
 } from "../../../lib/solmind/explorerConversationContract";
+import { readExplorerSendTimeZone } from "../../../lib/solmind/explorerConversationContract";
 import { EXPLORER_PRIVATE_RESPONSE_VERSION } from "../../../lib/solmind/explorerPrivateConversationResponse";
 
 // Exercise the real command closures after their initial read, without a DOM
@@ -89,7 +90,7 @@ describe("saved reply choice controller gate", () => {
     expect(url).toBe("/explorer/conversation/commands");
     expect(init).toMatchObject({ method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error" });
     expect(JSON.parse(init!.body as string)).toEqual({
-      kind: "send", body: LABEL, expectedRevision: 3, replyChoice: true,
+      kind: "send", ...readExplorerSendTimeZone(), body: LABEL, expectedRevision: 3, replyChoice: true,
       operationId: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/),
     });
   });

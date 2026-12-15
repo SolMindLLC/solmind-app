@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { EXPLORER_PRIVATE_RESPONSE_VERSION, parseExplorerPrivateConversationResponse } from "./explorerPrivateConversationResponse";
+import { EXPLORER_MEMORY_REFUSED_BUTTON_NOTE, EXPLORER_MEMORY_REFUSED_RETRY_DRAFT, EXPLORER_MEMORY_REFUSED_WARNING_DRAFT,
+  EXPLORER_PRIVATE_RESPONSE_VERSION, parseExplorerPrivateConversationResponse } from "./explorerPrivateConversationResponse";
 
 const result = { ok: true, error: null, state: { version: "explorer-conversation.v1", conversationId: null,
   compassMode: "legacy", compassChanges: [],
@@ -37,6 +38,68 @@ describe("private conversation browser response", () => {
       { ...available, state: { ...available.state, pendingTurn: true } }]) {
       expect(parseExplorerPrivateConversationResponse({ ...response(), result: refused, assistance })).toBeNull();
     }
+  });
+  // Piece B4 of the failed-Send build plan: the admission rule of the memory-refusal warning. The words are Paul's
+  // approved words of 2026-12-14; these tests follow the constants.
+  describe("the memory-refusal warning (kind memory_refused)", () => {
+    const conversationId = "00000000-0000-4000-8000-000000000003";
+    const message = (index: number) => ({ id: "90000000-0000-4000-8000-" + index.toString(16).padStart(12, "0"),
+      role: index % 2 === 0 ? "explorer" : "virtualGuide", body: "Synthetic message " + index + ".", createdAt: "2026-10-25T18:00:00Z" });
+    const closed = (state: Record<string, unknown> = {}) => ({ ...result, state: { ...result.state, conversationId, revision: 2,
+      messages: [message(0)], ...state } });
+    const working = (state: Record<string, unknown> = {}) => closed({ providerState: "available", compassSuggestionReplies: "available", ...state });
+    const warning = { kind: "memory_refused", body: EXPLORER_MEMORY_REFUSED_WARNING_DRAFT, persisted: false };
+    const invitation = { kind: "memory_refused", body: EXPLORER_MEMORY_REFUSED_RETRY_DRAFT, persisted: false };
+    const parse = (input: unknown, assistance: unknown) => parseExplorerPrivateConversationResponse({ ...response(), result: input, assistance });
+
+    it("the two bodies are the draft warning, and the draft warning with the invitation added", () => {
+      expect(EXPLORER_MEMORY_REFUSED_WARNING_DRAFT).toBe("There was a problem, and your Virtual Guide's reply wasn't saved. If you asked for something in your message, it wasn't recorded.");
+      expect(EXPLORER_MEMORY_REFUSED_WARNING_DRAFT).toBe(EXPLORER_MEMORY_REFUSED_BUTTON_NOTE);
+      expect(EXPLORER_MEMORY_REFUSED_RETRY_DRAFT).toBe(EXPLORER_MEMORY_REFUSED_WARNING_DRAFT + " To try again, choose Send.");
+      expect(EXPLORER_MEMORY_REFUSED_WARNING_DRAFT).not.toContain("To try again");
+    });
+
+    it("is admitted for a closed, saved conversation whether or not Send works", () => {
+      for (const state of [closed(), working(), closed({ providerState: "available" }), working({ compassSuggestionReplies: "support" }),
+        working({ compassSuggestionReplies: "adult_policy" }), working({ compassSuggestionReplies: "unavailable" }),
+        closed({ sessionStatus: "active", ending: null }),
+        working({ messages: Array.from({ length: 99 }, (_unused, index) => message(index)) })]) {
+        const parsed = parse(state, warning);
+        expect(parsed?.assistance).toEqual(warning);
+        expect(Object.isFrozen(parsed?.assistance)).toBe(true);
+      }
+    });
+
+    it("is refused with a failed result, without a conversation, while a turn waits and for an ended conversation", () => {
+      for (const assistance of [warning, invitation]) {
+        for (const refused of [{ ok: false, state: null, error: "denied" }, { ok: false, state: null, error: "unavailable" }, result,
+          { ...result, state: { ...result.state, providerState: "available" } },
+          closed({ pendingTurn: true }), working({ pendingTurn: true }), closed({ sessionStatus: "ended", ending: null })]) {
+          expect(parse(refused, assistance)).toBeNull();
+        }
+      }
+      // Each of those states is a valid response without the warning.
+      expect(parse(closed({ pendingTurn: true }), null)).not.toBeNull();
+      expect(parse(closed({ sessionStatus: "ended", ending: null }), null)).not.toBeNull();
+    });
+
+    it("admits the invitation to Send again only when Send works", () => {
+      expect(parse(working(), invitation)?.assistance).toEqual(invitation);
+      expect(parse(working({ messages: Array.from({ length: 98 }, (_unused, index) => message(index)) }), invitation)?.assistance).toEqual(invitation);
+      for (const refused of [closed(), closed({ providerState: "available" }), closed({ compassSuggestionReplies: "available" }),
+        working({ compassSuggestionReplies: "support" }), working({ compassSuggestionReplies: "adult_policy" }),
+        working({ compassSuggestionReplies: "unavailable" }),
+        working({ messages: Array.from({ length: 99 }, (_unused, index) => message(index)) }),
+        working({ messages: Array.from({ length: 100 }, (_unused, index) => message(index)) })]) {
+        expect(parse(refused, invitation)).toBeNull();
+      }
+    });
+
+    it("leaves the failed-reply rule as it was: reply_failed still needs an available Guide", () => {
+      const failedReply = { kind: "reply_failed", body: EXPLORER_MEMORY_REFUSED_WARNING_DRAFT, persisted: false };
+      expect(parse(closed(), failedReply)).toBeNull();
+      expect(parse(working(), failedReply)?.assistance).toEqual(failedReply);
+    });
   });
   it.each([
     { ...response(), version: "another-version" },

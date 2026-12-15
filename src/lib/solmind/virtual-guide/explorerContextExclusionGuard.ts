@@ -1,7 +1,8 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { types } from "node:util";
-import { EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION, EXPLORER_SAFE_CONTEXT_LIMITS } from "../context/explorerSafeContext";
+import { EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION, EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION,
+  EXPLORER_SAFE_CONTEXT_LIMITS } from "../context/explorerSafeContext";
 
 export const EXPLORER_CONTEXT_EXCLUSION_MATCHER_VERSION =
   "explorer-context-exclusion-matcher.v1" as const;
@@ -121,9 +122,14 @@ function contextStrings(serialized: unknown, expected: ExplorerExclusionBinding)
   // is inspected like any other.
   const hasCompass = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) &&
     Object.prototype.hasOwnProperty.call(parsed, "compassContext");
-  const root = record(parsed, hasCompass ? [...ROOT_KEYS, "compassContext"] : ROOT_KEYS);
+  // Memory step 2 (2026-11-17): the memory section is a further root key, only beside the Compass section and only
+  // under its own contract version; its strings (the recognition labels) are inspected like any other.
+  const hasMemory = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) &&
+    Object.prototype.hasOwnProperty.call(parsed, "memoryContext");
+  const root = record(parsed, [...ROOT_KEYS, ...(hasCompass ? ["compassContext"] : []), ...(hasMemory ? ["memoryContext"] : [])]);
   if (typeof root.contractVersion !== "string" || root.contractVersion.length === 0 ||
-      (hasCompass && root.contractVersion !== EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION) ||
+      (hasMemory && (!hasCompass || root.contractVersion !== EXPLORER_MEMORY_CONTEXT_CONTRACT_VERSION)) ||
+      (hasCompass && !hasMemory && root.contractVersion !== EXPLORER_COMPASS_CONTEXT_CONTRACT_VERSION) ||
       root.aiRole !== "solmind_virtual_guide" || root.actorRoleContext !== "explorer") unavailable();
   // S03A remains the full layer/schema authority. This guard checks only its
   // compact envelope, roles and exact binding; it does not authorize assembly.
@@ -165,7 +171,8 @@ export function inspectExplorerContextExclusions(input: unknown): ExplorerExclus
     const value = record(input, ["serializedContext", "includedSourceIds", "expectedBinding", "manifest"]);
     const expected = binding(value.expectedBinding);
     const index = manifest(value.manifest, expected);
-    const sourceIds = array(value.includedSourceIds, 256).map(uuid);
+    // Memory step 2: up to 600 listed sources, the database's bound (it was 256 here).
+    const sourceIds = array(value.includedSourceIds, 600).map(uuid);
     const included = new Set(sourceIds);
     if (included.size !== sourceIds.length) unavailable();
     const strings = contextStrings(value.serializedContext, expected);

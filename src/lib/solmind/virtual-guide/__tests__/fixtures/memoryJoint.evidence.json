@@ -1,0 +1,678 @@
+{
+ "notes": [
+  {
+   "id": "5bb05a7f-7161-579d-ad4d-a1a691584ff4",
+   "state": "current",
+   "version": 1,
+   "highlight": false,
+   "whoseWords": "explorer_words",
+   "notImportant": false,
+   "sourceMessageIds": [
+    "f4a10000-0000-4000-8000-000000013031"
+   ]
+  },
+  {
+   "id": "1e53c0f5-9bf8-5721-9cab-695ac5f789b3",
+   "state": "current",
+   "version": 1,
+   "highlight": false,
+   "whoseWords": "explorer_words",
+   "notImportant": false,
+   "sourceMessageIds": [
+    "f4a10000-0000-4000-8000-000000013031"
+   ]
+  },
+  {
+   "id": "2e1e0e24-3c14-5941-92aa-b6a1c6e962c0",
+   "state": "current",
+   "version": 1,
+   "highlight": true,
+   "whoseWords": "virtual_guide_reading",
+   "notImportant": false,
+   "sourceMessageIds": [
+    "f4a10000-0000-4000-8000-000000013031"
+   ]
+  },
+  {
+   "id": "0122fbdb-b00c-5474-813f-888120edf237",
+   "state": "current",
+   "version": 1,
+   "highlight": false,
+   "whoseWords": "explorer_words",
+   "notImportant": false,
+   "sourceMessageIds": [
+    "f4a10000-0000-4000-8000-000000013041"
+   ]
+  },
+  {
+   "id": "149def90-33c3-5db2-8f43-e1f2dc392d15",
+   "state": "current",
+   "version": 1,
+   "highlight": false,
+   "whoseWords": "explorer_words",
+   "notImportant": false,
+   "sourceMessageIds": [
+    "f4a10000-0000-4000-8000-000000013041"
+   ]
+  },
+  {
+   "id": "d96b1365-9f44-5ba6-b082-2a66da7523bc",
+   "state": "current",
+   "version": 1,
+   "highlight": false,
+   "whoseWords": "explorer_words",
+   "notImportant": false,
+   "sourceMessageIds": [
+    "f4a10000-0000-4000-8000-000000013201"
+   ]
+  }
+ ],
+ "stops": [
+  {
+   "id": "031bbcab-d2f8-5e69-b6df-b2fd093c1249",
+   "ref": "s1",
+   "kind": "not_now",
+   "label": null,
+   "scope": null,
+   "topicId": "f4a10000-0000-4000-8000-000000000702",
+   "candidates": null
+  },
+  {
+   "id": "5c8beff9-522f-568a-ada2-b128ec58ad04",
+   "ref": "s2",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 002",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "47d3688c-349f-5da9-9f4d-957080a08990",
+   "ref": "s3",
+   "kind": "non_use",
+   "label": "The long walk along the river and everything that was said about it, part 003",
+   "scope": "material",
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "d95b0edb-a957-5115-8514-9188eee198c1",
+   "ref": "s4",
+   "kind": "non_use",
+   "label": "The long walk along the river and everything that was said about it, part 004",
+   "scope": "topic",
+   "topicId": "f4a10000-0000-4000-8000-000000000701",
+   "candidates": null
+  },
+  {
+   "id": "fd47f047-1b97-5ded-9d22-a74f09bec452",
+   "ref": "s5",
+   "kind": "stop_questions",
+   "label": null,
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "90e944a4-d66c-5229-9a1d-fb1f2e583bf7",
+   "ref": "s6",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 006",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "726cd643-a034-5c72-a8f8-887a1065a3a4",
+   "ref": "s7",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 010",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "c2c974e1-6f79-5eee-9bb5-a09b284a91b0",
+   "ref": "s8",
+   "kind": "non_use",
+   "label": "The long walk along the river and everything that was said about it, part 011",
+   "scope": "material",
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "36e8985a-f5e7-5cd0-af70-3195ae5489e8",
+   "ref": "s9",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 012",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "c03ff453-a3f8-59a5-a346-8ba2a4aa23f4",
+   "ref": "s10",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 013",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "de8c287e-a833-58ad-97d4-a09ebeda7d10",
+   "ref": "s11",
+   "kind": "non_use",
+   "label": "The long walk along the river and everything that was said about it, part 014",
+   "scope": "material",
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "4699860b-c19c-5b24-a0c0-230eac08786b",
+   "ref": "s12",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 015",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "1418325f-22ee-5527-92b6-b2397dd8c619",
+   "ref": "s13",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 016",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "d37a3d90-b930-55f6-8e15-c9d354745fc5",
+   "ref": "s14",
+   "kind": "non_use",
+   "label": "The long walk along the river and everything that was said about it, part 017",
+   "scope": "material",
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "10b3e29d-e4c6-5115-8d4b-80d440df3601",
+   "ref": "s15",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 018",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "58b904f2-dd9e-5895-85f3-dcbaffcb70e2",
+   "ref": "s16",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 019",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "b28a1982-eb88-54a3-8190-57d4d0fb1bd4",
+   "ref": "s17",
+   "kind": "non_use",
+   "label": "The long walk along the river and everything that was said about it, part 020",
+   "scope": "material",
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "15e8439d-f9a7-57c5-928c-ef5613349673",
+   "ref": "s18",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 021",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "5c10e521-dbca-5698-89d0-0fefbfc0b8f2",
+   "ref": "s19",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 022",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "09668499-d2a1-5c40-b5c4-c9c5659f0cbc",
+   "ref": "s20",
+   "kind": "non_use",
+   "label": "The long walk along the river and everything that was said about it, part 023",
+   "scope": "material",
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "e2300e05-b1f4-5991-9a6e-3bacca822fa3",
+   "ref": "s21",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 024",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "e87995a3-dda9-5e8d-8855-8502f014a13f",
+   "ref": "s22",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 025",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "cde62caa-6231-5aec-b4f4-85a64d4bb421",
+   "ref": "s23",
+   "kind": "non_use",
+   "label": "The long walk along the river and everything that was said about it, part 026",
+   "scope": "material",
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "632c79a3-1a63-5994-8b86-109e47bdab5a",
+   "ref": "s24",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 027",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "f42d6a0e-86c4-5b92-8804-d9a3a018bf48",
+   "ref": "s25",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 028",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "fc236301-2d55-594c-807a-a919f08c1dc5",
+   "ref": "s26",
+   "kind": "non_use",
+   "label": "The long walk along the river and everything that was said about it, part 029",
+   "scope": "material",
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "e59ec7a7-2a46-5e13-88fe-94e27d808f59",
+   "ref": "s27",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 030",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "f4d63d8d-3a57-5402-a4a1-fcb9ad50f6c7",
+   "ref": "s28",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 031",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "0d2ce090-7459-59ba-979f-28bf5092d3ab",
+   "ref": "s29",
+   "kind": "non_use",
+   "label": "The long walk along the river and everything that was said about it, part 032",
+   "scope": "material",
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "6ea28aa0-be03-588e-8c90-f08882b0638a",
+   "ref": "s30",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 033",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "ca9e04fc-3de4-52c0-9c91-84a244509cf1",
+   "ref": "s31",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 034",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "e1bcf4cb-5cc8-591a-84fb-24c2455847f7",
+   "ref": "s32",
+   "kind": "non_use",
+   "label": "The long walk along the river and everything that was said about it, part 035",
+   "scope": "material",
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "41c42758-f23b-5c31-bce9-cc4636f7b800",
+   "ref": "s33",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 036",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "fd0d108d-bf42-5d08-ab1c-4430e305fa29",
+   "ref": "s34",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 037",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "ed5607a8-5613-55c1-a402-2d36119d6779",
+   "ref": "s35",
+   "kind": "non_use",
+   "label": "The long walk along the river and everything that was said about it, part 038",
+   "scope": "material",
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "5b59e9b1-dbc6-5c71-91b1-7c0f419f60bd",
+   "ref": "s36",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 039",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "1fb1ca21-9702-50b7-97b4-5f41a15c665b",
+   "ref": "s37",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 040",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "f4ad2dbc-5499-52fc-b4b8-14fe96722aad",
+   "ref": "s38",
+   "kind": "non_use",
+   "label": "The long walk along the river and everything that was said about it, part 041",
+   "scope": "material",
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "3d1e92d1-34b7-5977-82f7-bca45c470a5d",
+   "ref": "s39",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 042",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "643a5284-3bb4-5f76-ba55-43637650c0a8",
+   "ref": "s40",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 043",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "5017b7b7-0bd1-5b4d-97fc-1720a53e03dd",
+   "ref": "s41",
+   "kind": "non_use",
+   "label": "The long walk along the river and everything that was said about it, part 044",
+   "scope": "material",
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "01689fa6-1936-52e3-8519-047efc86988b",
+   "ref": "s42",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 045",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "f75391b2-49fa-534b-afd0-9cc20da331f4",
+   "ref": "s43",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 046",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "7f5f7a6e-f2ff-56b8-8bea-da3a2472bdb6",
+   "ref": "s44",
+   "kind": "non_use",
+   "label": "The long walk along the river and everything that was said about it, part 047",
+   "scope": "material",
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "898c5694-adfc-5056-ac18-8a60256f068d",
+   "ref": "s45",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 048",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "7f7e4460-3afb-5ba3-a61f-6efda84d4965",
+   "ref": "s46",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 049",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "caa533a8-43d8-5411-9e45-697b53766ba7",
+   "ref": "s47",
+   "kind": "non_use",
+   "label": "The long walk along the river and everything that was said about it, part 050",
+   "scope": "material",
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "2e41af20-d6c7-5458-8d02-130dea7aa03a",
+   "ref": "s48",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 051",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "9415d371-3f6a-55e8-97b3-c48fa73ad923",
+   "ref": "s49",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 052",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "6b95e875-d01a-584b-a8ec-1ca23e37ca07",
+   "ref": "s50",
+   "kind": "non_use",
+   "label": "The long walk along the river and everything that was said about it, part 053",
+   "scope": "material",
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "70a479ff-ad78-50f0-ac1f-daf7cf7754e8",
+   "ref": "s51",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 054",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "9b07cbc7-a9fd-525b-a18d-1ee8c0d658fd",
+   "ref": "s52",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 055",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "60da2da0-d2df-59ba-8fa8-96dcaaee62cf",
+   "ref": "s53",
+   "kind": "non_use",
+   "label": "The long walk along the river and everything that was said about it, part 056",
+   "scope": "material",
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "70d3a07e-0eef-5f0c-9037-4926c02a61b5",
+   "ref": "s54",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 057",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "fd5d03e6-3425-5963-bcb6-143751df882a",
+   "ref": "s55",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 058",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "4b3b4142-450b-5430-a47d-43370f50d2c9",
+   "ref": "s56",
+   "kind": "non_use",
+   "label": "The long walk along the river and everything that was said about it, part 059",
+   "scope": "material",
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "e4190c74-e44d-5e1d-9c31-1dab9128e63a",
+   "ref": "s57",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 060",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "8889fccd-2bc1-59c4-ae1c-1f3a53ec43b7",
+   "ref": "s58",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 061",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "8eae17ca-2961-5513-b52f-76110499f740",
+   "ref": "s59",
+   "kind": "non_use",
+   "label": "The long walk along the river and everything that was said about it, part 062",
+   "scope": "material",
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "d09be9eb-4ad9-597b-833a-cf73f2950752",
+   "ref": "s60",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 063",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "3da24d72-076d-54eb-b6ec-9aa805a7e7cc",
+   "ref": "s61",
+   "kind": "non_use_pending",
+   "label": "The long walk along the river and everything that was said about it, part 064",
+   "scope": null,
+   "topicId": null,
+   "candidates": [
+    {
+     "id": "173376b5-ebb8-5b74-99a7-a012ec015e90",
+     "sourceMessageIds": [
+      "f4a10000-0000-4000-8000-000000013021"
+     ]
+    },
+    {
+     "id": "2e3b6227-ad0f-5d67-a2b6-9ee38586d4f8",
+     "sourceMessageIds": [
+      "f4a10000-0000-4000-8000-000000013021"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c78036b8-b6b2-51d4-bebb-eb8c423fb4a3",
+   "ref": "s62",
+   "kind": "not_now",
+   "label": "The long walk along the river and everything that was said about it, part 065",
+   "scope": null,
+   "topicId": null,
+   "candidates": null
+  },
+  {
+   "id": "f8189854-7851-5afb-8ca1-189c6f21a97d",
+   "ref": "s63",
+   "kind": "non_use",
+   "label": "The long walk along the river and everything that was said about it, part 066",
+   "scope": "material",
+   "topicId": null,
+   "candidates": null
+  }
+ ],
+ "question": {
+  "id": "6c8fbc35-ef89-5af8-beff-fa0a7736929a",
+  "kind": "clarify_non_use",
+  "noteId": null,
+  "stopRef": "s61"
+ },
+ "outstanding": [
+  {
+   "kind": "not_now",
+   "label": "The locked drawer",
+   "scope": null,
+   "topicId": null
+  },
+  {
+   "kind": "not_now",
+   "label": null,
+   "scope": null,
+   "topicId": "f4a10000-0000-4000-8000-000000000702"
+  },
+  {
+   "kind": "non_use",
+   "label": "The locked cupboard",
+   "scope": "topic",
+   "topicId": null
+  }
+ ]
+}

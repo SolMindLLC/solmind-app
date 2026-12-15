@@ -222,7 +222,9 @@ export type ExplorerConversationState = Readonly<{
 }>;
 type CommandBase = Readonly<{ operationId: string; expectedRevision: number }>;
 export type ExplorerConversationCommand = CommandBase & (
-  | Readonly<{ kind: "send"; body: string; replyChoice?: true }>
+  // timeZone and utcOffsetMinutes (memory step 2): where the Explorer is when they send, as the browser reports it;
+  // recorded with the Send so that memory can date what was said. Neither is required and neither changes the reply.
+  | Readonly<{ kind: "send"; body: string; replyChoice?: true; timeZone?: string; utcOffsetMinutes?: number }>
   | Readonly<{ kind: "end_conversation"; conversationId: string }>
   | Readonly<{ kind: "add_compass"; sourceMessageId: string; label: string }>
   | Readonly<{ kind: "confirm_priority"; itemId: string }>
@@ -528,15 +530,42 @@ function parseCategoryChange(value: unknown, retained: readonly ExplorerConversa
   return Object.freeze({ targetItemId: value.targetItemId, memberItemIds: Object.freeze([...memberItemIds]),
     beforeItems: Object.freeze(beforeItems), label: value.label });
 }
+// Memory step 2: the two optional Send fields. The same rules are checked by the database when it stores them
+// (public.solmind_prepare_explorer_conversation_turn_v3): an IANA zone name of 1 to 64 characters, and whole minutes
+// east of UTC from -840 to 840.
+export function isExplorerSendTimeZone(value: unknown): value is string {
+  return typeof value === "string" && value.length >= 1 && value.length <= 64 && /^[A-Za-z0-9_+\-/]+$/.test(value);
+}
+export function isExplorerSendUtcOffsetMinutes(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= -840 && value <= 840;
+}
+// What the browser can tell about the Explorer's time zone right now. A value it cannot give, or one that would
+// not pass the checks above, is left out, so these fields can never be the reason a Send is refused.
+export function readExplorerSendTimeZone(now: Date = new Date()): Readonly<{ timeZone?: string; utcOffsetMinutes?: number }> {
+  let timeZone: unknown;
+  try { timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { timeZone = undefined; }
+  let utcOffsetMinutes: unknown;
+  // getTimezoneOffset counts minutes west of UTC; the Send carries minutes east. 0 - x also turns -0 into 0.
+  try { utcOffsetMinutes = 0 - now.getTimezoneOffset(); } catch { utcOffsetMinutes = undefined; }
+  return Object.freeze({ ...(isExplorerSendTimeZone(timeZone) ? { timeZone } : {}),
+    ...(isExplorerSendUtcOffsetMinutes(utcOffsetMinutes) ? { utcOffsetMinutes } : {}) });
+}
 export function parseExplorerConversationCommand(value: unknown): ExplorerConversationCommand | null {
   if (!object(value) || !id(value.operationId) || !revision(value.expectedRevision)) return null;
   const base = ["kind", "operationId", "expectedRevision"];
   switch (value.kind) {
     case "send": {
       const hasReplyChoice = Object.hasOwn(value, "replyChoice");
-      if (!keys(value, [...base, "body", ...(hasReplyChoice ? ["replyChoice"] : [])]) ||
-          Reflect.ownKeys(value).length !== (hasReplyChoice ? 5 : 4) ||
+      // Memory step 2 (2026-11-17): the Explorer's time zone and offset, each optional and checked when present.
+      const hasTimeZone = Object.hasOwn(value, "timeZone");
+      const hasUtcOffset = Object.hasOwn(value, "utcOffsetMinutes");
+      const optional = [...(hasReplyChoice ? ["replyChoice"] : []), ...(hasTimeZone ? ["timeZone"] : []),
+        ...(hasUtcOffset ? ["utcOffsetMinutes"] : [])];
+      if (!keys(value, [...base, "body", ...optional]) ||
+          Reflect.ownKeys(value).length !== 4 + optional.length ||
           (hasReplyChoice && value.replyChoice !== true) ||
+          (hasTimeZone && !isExplorerSendTimeZone(value.timeZone)) ||
+          (hasUtcOffset && !isExplorerSendUtcOffsetMinutes(value.utcOffsetMinutes)) ||
           !text(value.body, EXPLORER_CONVERSATION_LIMITS.messageCharacters, true)) return null;
       break;
     }

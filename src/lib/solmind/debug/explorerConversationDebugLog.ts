@@ -140,7 +140,7 @@ const ERROR_CODES = [
 ];
 // SOLMIND-DEBUG: OUTCOMES and normalized RPC errors from explorerPrivateConversationRepository.
 const ROW_OUTCOMES = ["ok", "exact_replay", "created", "reused", "held", "stale_revision", "paused", "stale_policy",
-  "blocked", "unavailable", "withheld", "operation_conflict", "already_ended", "denied"];
+  "blocked", "unavailable", "withheld", "operation_conflict", "already_ended", "denied", "memory_refused"];
 
 // SOLMIND-DEBUG: filter a single captured value against that field's own list.
 function closed(value: unknown, allowed: readonly string[]): string | null {
@@ -297,7 +297,8 @@ export function boundedDebugText(rawText: unknown): string | null {
 const SETTLEMENT_STATUSES = ["completed", "failed", "canceled"] satisfies ExplorerPrivateSettleParameters["p_status"][];
 const REPLY_KINDS = ["ordinary", "urgent", "crisis", "restricted", "adult_only", "none"] satisfies ExplorerPrivateSettleParameters["p_reply_kind"][];
 const FAILURE_REASONS = ["deadline", "transport_failed", "invalid_response", "delivery_canceled_before_dispatch",
-  "dispatch_not_admitted", "trusted_render_unavailable"] satisfies NonNullable<ExplorerPrivateSettleParameters["p_failure_reason"]>[];
+  "dispatch_not_admitted", "trusted_render_unavailable",
+  "memory_refused"] satisfies NonNullable<ExplorerPrivateSettleParameters["p_failure_reason"]>[];
 
 // SOLMIND-DEBUG: what a settlement keeps, without the reply's words (the raw reply is logged on its own).
 function settlementSummary(value: unknown): Readonly<Record<string, unknown>> {

@@ -34,7 +34,9 @@ export type ExplorerConversationTurnIds = Readonly<{
 export type ExplorerConversationPreparedContext = Readonly<{
   request: VirtualGuideConversationRequest;
   // Only the concrete, reviewed source builder may supply these database bindings.
-  evidence: Readonly<Record<string, unknown>>;
+  evidence: Readonly<Record<string, unknown>>;  // Memory step 2, fix round: true only when the memory section's labels cannot fit their token allowance. The
+  // context is then built and recorded so the Send can fail as an ordinary failed reply; it must never be sent.
+  memoryLabelsOverAllowance?: true;
 }>;
 export type ExplorerConversationContextBuilder = (input: Readonly<{
   actor: ExplorerConversationActor; row: ExplorerConversationRpcRow;

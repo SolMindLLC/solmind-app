@@ -3,13 +3,15 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   EXPLORER_CONVERSATION_LIMITS,
+  readExplorerSendTimeZone,
   waypointHasCapacity,
   type ExplorerConversationCommand,
   type ExplorerConversationError,
   type ExplorerConversationState,
   type ExplorerWaypointOfferKind,
 } from "@/lib/solmind/explorerConversationContract";
-import { EXPLORER_FAILED_REPLY_BUTTON_NOTE, parseExplorerPrivateConversationResponse,
+import { EXPLORER_FAILED_REPLY_BUTTON_NOTE, EXPLORER_MEMORY_REFUSED_BUTTON_NOTE, EXPLORER_MEMORY_REFUSED_RETRY_DRAFT,
+  EXPLORER_MEMORY_REFUSED_WARNING_DRAFT, parseExplorerPrivateConversationResponse,
   type ExplorerPrivateConversationResponse, type ExplorerPrivateAssistance } from "@/lib/solmind/explorerPrivateConversationResponse";
 import { RELOAD_CHECKING_TEXT } from "@/lib/solmind/explorerConversationConnectedScreen";
 import { ExplorerConversationConnectedScreen } from "./ExplorerConversationConnectedScreen";
@@ -50,8 +52,10 @@ function prepareCommand(intent: CommandIntent, expectedRevision: number, suggest
   const wireIntent = intent.kind === "suggestion_follow_up"
     ? { kind: "send" as const, body: `${COMPASS_SUGGESTION_REPLY_LABELS[intent.response]}: "${intent.wording}"` }
     : intent.kind === "reply_choice" ? { kind: "send" as const, body: intent.label, replyChoice: true as const } : intent;
+  // Memory step 2: every Send carries the browser's time zone and offset when it can tell them (no screen text).
   const command: ExplorerConversationCommand = Object.freeze({
-    ...wireIntent, operationId: crypto.randomUUID(), expectedRevision,
+    ...wireIntent, ...(wireIntent.kind === "send" ? readExplorerSendTimeZone() : {}),
+    operationId: crypto.randomUUID(), expectedRevision,
   });
   const body = JSON.stringify(command);
   return new TextEncoder().encode(body).byteLength > REQUEST_BYTE_LIMIT ? null
@@ -106,6 +110,9 @@ export function ExplorerConversation() {
   // Display only: the request in flight is a read (screen open or Reload), not a change; it picks the busy sentence.
   const [reading, setReading] = useState(true);
   const stateRef = useRef<ExplorerConversationState | null>(null);
+  // The notice on screen, also kept here so that a command can tell whether the memory-refusal warning shows
+  // (failed-Send build, piece C1). Every change of the notice goes through showAssistance below.
+  const assistanceRef = useRef<ExplorerPrivateAssistance | null>(null);
   const busyRef = useRef(true);
   const pendingRef = useRef<PendingCommand | null>(null);
   const mountedRef = useRef(false);
@@ -118,6 +125,10 @@ export function ExplorerConversation() {
     stateRef.current = next;
     setState(next);
   }, []);
+  const showAssistance = useCallback((next: ExplorerPrivateAssistance | null) => {
+    assistanceRef.current = next;
+    setAssistance(next);
+  }, []);
 
   const load = useCallback(async (initial = false) => {
     if (!initial && (busyRef.current || pendingRef.current !== null)) return;
@@ -129,7 +140,7 @@ export function ExplorerConversation() {
     setReading(true);
     setSendingMessage(null);
     setSendingFromComposer(false);
-    setAssistance(null);
+    showAssistance(null);
     if (!initial) { setBusy(true); setNotice(""); }
     const timer = setTimeout(() => controller.abort(), RESPONSE_BUDGET_MS);
     try {
@@ -147,8 +158,11 @@ export function ExplorerConversation() {
         replaceState(result.state);
         setError(null);
         setUncertain(false);
-        // A screen-open read carries only the hard-stop pause notice.
-        setAssistance(output?.assistance?.kind === "paused" ? output.assistance : null);
+        // A screen-open read or a Reload shows only the hard-stop pause notice or the memory-refusal warning
+        // (piece C1 of the failed-Send build). The server decides which one a read carries (Paul's answer 1b:
+        // a pause first); the screen adds no order of its own.
+        const read = output?.assistance ?? null;
+        showAssistance(read !== null && (read.kind === "paused" || read.kind === "memory_refused") ? read : null);
         setLastCheckConfirmed(true);
       } else {
         replaceState(null);
@@ -169,7 +183,7 @@ export function ExplorerConversation() {
         setBusy(false);
       }
     }
-  }, [notifyExplorerEarlyTestNoticeRecheck, replaceState]);
+  }, [notifyExplorerEarlyTestNoticeRecheck, replaceState, showAssistance]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -192,7 +206,7 @@ export function ExplorerConversation() {
       setSendingFromComposer(false);
       replaceState(null);
       setDraft("");
-      setAssistance(null);
+      showAssistance(null);
       setBusy(true);
     };
     const restore = (event: PageTransitionEvent) => {
@@ -204,7 +218,7 @@ export function ExplorerConversation() {
       window.removeEventListener("pagehide", leave);
       window.removeEventListener("pageshow", restore);
     };
-  }, [replaceState]);
+  }, [replaceState, showAssistance]);
 
   // Every pending command dispatched at least once, to tell its exact Retry from the first send (decision 5).
   const dispatchedRef = useRef(new WeakSet<PendingCommand>());
@@ -224,7 +238,13 @@ export function ExplorerConversation() {
     setSavingOfferId(pending.command.kind === "respond_waypoint_offer" ? pending.command.offerId : null);
     setUncertain(false);
     setNotice("");
-    setAssistance(null);
+    // Paul's answer 1a (decision record of 2026-12-04; piece C1 of the failed-Send build): the memory-refusal
+    // warning stays until the Explorer's next Send in that conversation. A command that is not a Send leaves it on
+    // screen, the same notice object, so it is not announced again; the command's answer decides below. A Send
+    // clears it here, as every command cleared every notice before.
+    const keptWarning = pending.command.kind !== "send" && assistanceRef.current?.kind === "memory_refused"
+      ? assistanceRef.current : null;
+    showAssistance(keptWarning);
     const generation = ++generationRef.current;
     const controller = new AbortController();
     activeRef.current = controller;
@@ -245,9 +265,13 @@ export function ExplorerConversation() {
       }
       // The server's failed-reply sentence says the typed words are still in the message box. A Send started by a
       // button (a reply choice or a suggestion answer) typed nothing, so it keeps the earlier sentence (2026-11-10).
+      // The memory-refusal warning's invitation ("To try again, choose Send.") assumes the same, so for such a Send
+      // the screen shows the warning without it (piece C1). This answer's notice, or none, replaces a kept warning.
       const served = output?.assistance ?? null;
-      setAssistance(served !== null && served.kind === "reply_failed" && pending.intent.kind !== "send"
-        ? Object.freeze({ ...served, body: EXPLORER_FAILED_REPLY_BUTTON_NOTE }) : served);
+      showAssistance(served !== null && served.kind === "reply_failed" && pending.intent.kind !== "send"
+        ? Object.freeze({ ...served, body: EXPLORER_FAILED_REPLY_BUTTON_NOTE })
+        : served !== null && served.kind === "memory_refused" && served.body === EXPLORER_MEMORY_REFUSED_RETRY_DRAFT &&
+          pending.intent.kind !== "send" ? Object.freeze({ ...served, body: EXPLORER_MEMORY_REFUSED_BUTTON_NOTE }) : served);
       if (result === null || (!result.ok && result.error === "unavailable")) {
         setLastCheckConfirmed(false);
         setUncertain(true);
@@ -278,6 +302,15 @@ export function ExplorerConversation() {
           pendingRef.current = null;
           window.location.assign("/explorer/home");
           return;
+        }
+        // Piece C1 (Paul's answer 1a): a kept warning stays when this confirmed answer carries no notice of its own
+        // and the conversation, the same one (checked above), has not ended and no turn waits in it (a waiting turn
+        // means a later Send was prepared, which ends the warning; fix round R2). It stays as the plain warning, the
+        // words a Reload shows, because the screen can no longer tell that the words in the box are the refused
+        // Send's. When it already is the plain warning the same object stays, so it is not announced again.
+        if (keptWarning !== null && served === null && result.state.sessionStatus !== "ended" && !result.state.pendingTurn) {
+          showAssistance(keptWarning.body === EXPLORER_MEMORY_REFUSED_WARNING_DRAFT ? keptWarning
+            : Object.freeze({ ...keptWarning, body: EXPLORER_MEMORY_REFUSED_WARNING_DRAFT }));
         }
         // A result for any command but Send never checks the Virtual Guide (it
         // always says "unavailable"), and the server checks readiness again on
@@ -350,6 +383,8 @@ export function ExplorerConversation() {
       pendingRef.current = followUp;
     } catch {
       if (mountedRef.current && generation === generationRef.current && pendingRef.current === pending) {
+        // An uncertain answer clears a kept warning (piece C1); the next read shows it again while it applies.
+        if (keptWarning !== null) showAssistance(null);
         setLastCheckConfirmed(false);
         setUncertain(true);
       }
@@ -367,7 +402,7 @@ export function ExplorerConversation() {
         if (followUp !== null) void dispatchPending(followUp);
       }
     }
-  }, [notifyExplorerEarlyTestNoticeRecheck, replaceState]);
+  }, [notifyExplorerEarlyTestNoticeRecheck, replaceState, showAssistance]);
 
   const command = useCallback((intent: CommandIntent) => {
     // The fixed tour is local presentation, never an ordinary Send.

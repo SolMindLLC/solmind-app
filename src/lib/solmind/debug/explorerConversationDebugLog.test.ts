@@ -157,6 +157,18 @@ describe("debug conversation log (SOLMIND-DEBUG)", () => {
     expect(JSON.stringify(all)).not.toContain("words of the reply");
   });
 
+  it("DL34 keeps the closing write's distinct failure reason memory_refused", async () => {
+    const folder = await logFolder();
+    const wrapped = withExplorerConversationDebugLog(dependencies(async () => GOOD));
+    await wrapped.repository.settle({ p_status: "completed", p_reply_kind: "none", p_reply_body: null,
+      p_failure_reason: "memory_refused", p_model_level: 0, p_choices: null, p_compass_topics: null, p_compass_suggestions: null,
+      p_compass_responses: null, p_waypoint_suggestion: null, p_waypoint_response: null, p_attention_item_id: null } as never);
+    const all = await rows(folder);
+    expect(all.find(row => row.event === "send_settlement")).toMatchObject({ status: "completed", replyKind: "none",
+      failureReason: "memory_refused", modelLevel: 0 });
+    expect((await explorerConversationDebugStep("s1", "settle", async () => ({ outcome: "memory_refused" })).then(() => rows(folder))).at(-1)).toMatchObject({ step: "settle", outcome: "memory_refused" });
+  });
+
   it("DL09 names the first shape rule a reply breaks, and the parser's verdict beside it", () => {
     expect(describeExplorerSafetyReplyShape(GOOD, PROTOCOL)).toMatchObject({ rule: "shape_ok", candidateShape: "content" });
     expect(describeExplorerSafetyReplyShape(42, PROTOCOL)).toEqual({ rule: "not_text" });
