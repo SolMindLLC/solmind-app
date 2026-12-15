@@ -200,7 +200,10 @@ function ExplorerSignInView({ remountExplorer, ...props }: ExplorerSignInProps &
   const [notice, setNotice] = useState<SignInNoticeKey | null>(null);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => binding.bindPageLifecycle(root.current, remountExplorer), [binding, remountExplorer]);
-  const screen = snapshot.flow.stage === "code" ? SIGN_IN_SCREENS.enterCode : SIGN_IN_SCREENS.explorerEmail;
+  // The code screen stays on screen while the home opens, as it does for Human
+  // Guides and the Admin (PasswordRoleSignInView), so the email form does not flash back.
+  const screen = snapshot.flow.stage === "code" || snapshot.flow.stage === "complete"
+    ? SIGN_IN_SCREENS.enterCode : SIGN_IN_SCREENS.explorerEmail;
   const shownScreen = useRef(screen);
   useEffect(() => {
     if (shownScreen.current !== screen) {
