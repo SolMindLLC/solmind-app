@@ -1002,7 +1002,16 @@ function ConnectedComposer({ view, actions, composerRef, transcriptRef, dialogOp
               actions.onDraftChange(nextDraft);
               return;
             }
-            if (disabled || touchFirst || view.draft.trim().length === 0) return;
+            if (disabled || touchFirst) return;
+            // Only a fresh press of Enter sends. A key held down repeats, and its repeats go to whatever
+            // holds the focus: an Enter held since a suggested reply was chosen would otherwise send the
+            // kept draft the moment the reply returns the focus to this box. A repeat adds no line either,
+            // in an empty box too.
+            if (event.repeat) {
+              event.preventDefault();
+              return;
+            }
+            if (view.draft.trim().length === 0) return;
             event.preventDefault();
             field.form?.requestSubmit();
           }}

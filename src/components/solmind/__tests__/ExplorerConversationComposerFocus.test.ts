@@ -818,6 +818,58 @@ describe("typing into the message box from the conversation", () => {
     expect(f.args.onDraftChange).toHaveBeenCalledExactlyOnceWith("a");
   });
 
+  // The held-key fix: only a fresh press starts typing from the page.
+  it("held key: a repeated letter from the page or the transcript does not replace the selected kept words", () => {
+    const f = setup();
+    Object.assign(f.field, { value: "Kept words", selectionStart: 0, selectionEnd: 10 });
+    for (const origin of [f.body, f.transcript]) {
+      f.focus(origin);
+      expect(f.key("a", { repeat: true }).defaultPrevented).toBe(false);
+    }
+    expect(f.field.focus).not.toHaveBeenCalled();
+    expect(f.field.value).toBe("Kept words");
+    expect(f.args.onDraftChange).not.toHaveBeenCalled();
+    // The same letter, pressed afresh, replaces the selection as before.
+    expect(f.key("a", { repeat: false }).defaultPrevented).toBe(true);
+    expect(f.field.value).toBe("a");
+    expect(f.args.onDraftChange).toHaveBeenCalledExactlyOnceWith("a");
+  });
+
+  it("held key: a letter held since the box was switched off types nothing when the box is usable again", () => {
+    const f = setup();
+    Object.assign(f.field, { disabled: true, value: "Kept words", selectionStart: 0, selectionEnd: 10 });
+    f.focus(f.transcript);
+    // The fresh press arrives while a Send is awaited: refused, as before.
+    expect(f.key("a").defaultPrevented).toBe(false);
+    // The reply arrives and the box is usable; the key is still down and repeats.
+    Object.assign(f.field, { disabled: false });
+    expect(f.key("a", { repeat: true }).defaultPrevented).toBe(false);
+    expect(f.key("a", { repeat: true }).defaultPrevented).toBe(false);
+    expect(f.field.value).toBe("Kept words");
+    expect(f.args.onDraftChange).not.toHaveBeenCalled();
+  });
+
+  it("held key: a letter held inside the message box itself is never handled here, so it repeats as usual", () => {
+    const f = setup();
+    f.focus(f.field);
+    f.field.focus.mockClear();
+    // The box is not a place type-to-compose starts from: the browser types the letter and its repeats.
+    expect(f.key("a").defaultPrevented).toBe(false);
+    expect(f.key("a", { repeat: true }).defaultPrevented).toBe(false);
+    expect(f.field.focus).not.toHaveBeenCalled();
+    expect(f.args.onDraftChange).not.toHaveBeenCalled();
+  });
+
+  it("held key: composition keys are left alone as before, repeated or not", () => {
+    const f = setup();
+    f.focus(f.transcript);
+    for (const repeat of [false, true]) {
+      expect(f.key("a", { repeat, isComposing: true }).defaultPrevented).toBe(false);
+      expect(f.key("a", { repeat, keyCode: 229 }).defaultPrevented).toBe(false);
+    }
+    expect(f.args.onDraftChange).not.toHaveBeenCalled();
+  });
+
   it.each(["ctrlKey", "altKey", "metaKey"])("preserves a letter with %s", modifier => {
     const f = setup();
     expect(f.key("x", { [modifier]: true }).defaultPrevented).toBe(false);

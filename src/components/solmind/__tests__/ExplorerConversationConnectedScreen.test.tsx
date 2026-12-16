@@ -291,7 +291,7 @@ afterEach(() => { expect(vi.mocked(globalThis.fetch).mock.calls.length).toBe(0);
 describe("REV415 composer Enter key", () => {
   const hintId = "conversation-message-key-hint";
   const approvedHint = "To send your message, press Enter. To start a new line, press Shift+Enter or Alt+Enter.";
-  type KeyInput = Partial<Pick<KeyboardEvent<HTMLTextAreaElement>, "key" | "shiftKey" | "altKey" | "ctrlKey" | "metaKey">> & {
+  type KeyInput = Partial<Pick<KeyboardEvent<HTMLTextAreaElement>, "key" | "shiftKey" | "altKey" | "ctrlKey" | "metaKey" | "repeat">> & {
     isComposing?: boolean;
     keyCode?: number;
   };
@@ -354,7 +354,7 @@ describe("REV415 composer Enter key", () => {
       press({ isComposing = false, keyCode = 13, ...keys }: KeyInput = {}) {
         const preventDefault = vi.fn();
         fieldProps!.onKeyDown!({
-          key: "Enter", shiftKey: false, altKey: false, ctrlKey: false, metaKey: false,
+          key: "Enter", shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, repeat: false,
           currentTarget: field, nativeEvent: { isComposing, keyCode }, preventDefault, ...keys,
         } as unknown as KeyboardEvent<HTMLTextAreaElement>);
         return preventDefault;
@@ -491,6 +491,51 @@ describe("REV415 composer Enter key", () => {
     expect(f.html).not.toContain(approvedHint);
     expect(f.fieldProps["aria-describedby"]).toBeUndefined();
     expect(f.html).toMatch(/<button\b[^>]*type="submit"[^>]*>Send/);
+  });
+
+  // The held-key fix: only a fresh press of Enter sends.
+  it("held key: a repeated Enter neither sends the draft nor adds a line; a fresh Enter still sends once", () => {
+    const f = composer();
+    expect(f.press({ repeat: true })).toHaveBeenCalledOnce();
+    expect(f.press({ repeat: true })).toHaveBeenCalledOnce();
+    expect(f.requestSubmit).not.toHaveBeenCalled();
+    expect(f.onSend).not.toHaveBeenCalled();
+    expect(f.onDraftChange).not.toHaveBeenCalled();
+    expect(f.press()).toHaveBeenCalledOnce();
+    expect(f.requestSubmit).toHaveBeenCalledOnce();
+  });
+
+  it("held key: the other Enter paths are as before while the key repeats", () => {
+    const f = composer();
+    // Shift+Enter and composition input are left to the browser, repeated or not.
+    expect(f.press({ repeat: true, shiftKey: true })).not.toHaveBeenCalled();
+    expect(f.press({ repeat: true, isComposing: true })).not.toHaveBeenCalled();
+    expect(f.press({ repeat: true, keyCode: 229 })).not.toHaveBeenCalled();
+    expect(f.press({ isComposing: true })).not.toHaveBeenCalled();
+    expect(f.requestSubmit).not.toHaveBeenCalled();
+    expect(f.onDraftChange).not.toHaveBeenCalled();
+    // A held Alt+Enter keeps adding lines.
+    expect(f.press({ repeat: true, altKey: true })).toHaveBeenCalledOnce();
+    expect(f.onDraftChange).toHaveBeenCalledOnce();
+    expect(f.requestSubmit).not.toHaveBeenCalled();
+    // An empty box: a fresh Enter keeps the browser's own new line, a repeated Enter adds none.
+    // Both a box with nothing in it and one with only blank characters.
+    for (const draft of ["", " \n"]) {
+      const empty = composer(view({ draft }));
+      expect(empty.press()).not.toHaveBeenCalled();
+      expect(empty.press({ repeat: true })).toHaveBeenCalledOnce();
+      expect(empty.press({ repeat: true })).toHaveBeenCalledOnce();
+      expect(empty.requestSubmit).not.toHaveBeenCalled();
+      expect(empty.onDraftChange).not.toHaveBeenCalled();
+    }
+  });
+
+  it("held key: a touch-first device keeps Enter local, repeated or not", () => {
+    vi.stubGlobal("window", { matchMedia: vi.fn((query: string) => ({ matches: query === "(pointer: coarse)" })), location: { href: "http://localhost/" } });
+    const f = composer();
+    expect(f.press({ repeat: true })).not.toHaveBeenCalled();
+    expect(f.press()).not.toHaveBeenCalled();
+    expect(f.requestSubmit).not.toHaveBeenCalled();
   });
 
   it("treats missing matchMedia as a keyboard device", () => {

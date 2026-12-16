@@ -53,6 +53,9 @@ test("Enter sends a typed message through one command request", async ({ page })
     ...state, revision: 4,
     messages: [...state.messages, message(3, "explorer", body), message(4, "virtualGuide", "A synthetic reply after Enter.")],
   };
+  // The date is pinned (timers run as usual) so a daylight-saving change between the Send and the check
+  // cannot alter the expected offset.
+  await page.clock.setFixedTime(new Date("2026-11-05T15:00:00.000Z"));
   const commands = await open(page, state, afterSend);
   const field = page.getByLabel("Continue the conversation", { exact: true });
   await field.fill(body);
@@ -60,7 +63,11 @@ test("Enter sends a typed message through one command request", async ({ page })
   await expect(page.getByRole("list", { name: "Saved conversation", exact: true }).getByRole("listitem")).toHaveCount(4);
   await expect(field).toHaveValue("");
   await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
-  expect(commands).toEqual([{ kind: "send", body, operationId: expect.any(String), expectedRevision: state.revision }]);
+  // A Send also carries where the Explorer is, as this browser reports it (memory step 2): exactly these values.
+  const zone = await page.evaluate(() => ({
+    timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone, utcOffsetMinutes: 0 - new Date().getTimezoneOffset(),
+  }));
+  expect(commands).toEqual([{ kind: "send", body, operationId: expect.any(String), expectedRevision: state.revision, ...zone }]);
 });
 
 test("Shift+Enter starts a new line and sends no command", async ({ page }) => {
@@ -96,6 +103,29 @@ test("Enter in an empty box keeps the browser's new line and sends no command", 
   await expect(field).toHaveValue("");
   await field.press("Enter");
   await expect(field).toHaveValue("\n");
+  expect(commands).toEqual([]);
+});
+
+// Playwright marks a second "down" of a key that is already down as a repeat.
+test("a held Enter adds no line to an empty box and sends no command", async ({ page }) => {
+  const commands = await open(page, savedState());
+  const field = page.getByLabel("Continue the conversation", { exact: true });
+  await expect(field).toHaveValue("");
+  // A box with nothing in it: Enter goes down on the heading, where it does nothing, and its repeat
+  // arrives in the box.
+  await page.keyboard.down("Enter");
+  await field.focus();
+  await page.keyboard.down("Enter");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("");
+  await page.keyboard.up("Enter");
+  // A box with only a blank line: the fresh press adds its line, the repeats add none.
+  await page.keyboard.down("Enter");
+  await expect(field).toHaveValue("\n");
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await expect(field).toHaveValue("\n");
+  await page.keyboard.up("Enter");
   expect(commands).toEqual([]);
 });
 
@@ -189,9 +219,20 @@ test("clicking the conversation heading during Send keeps focus there after the 
 test("focusing the transcript directly during Send keeps focus there until typing begins", async ({ page }) => {
   const held = await startSend(page);
   await log(page).focus();
+  // A letter goes down while the box is switched off, and stays down.
+  await page.keyboard.down("a");
   held.release();
   await replyShown(page);
   await expect(log(page)).toBeFocused();
+  await expect(composer(page)).toBeEnabled();
+  // Its repeats start no typing: the focus stays on the transcript and the box stays empty.
+  await page.keyboard.down("a");
+  await page.keyboard.down("a");
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await expect(log(page)).toBeFocused();
+  await expect(composer(page)).toHaveValue("");
+  await page.keyboard.up("a");
+  // A fresh press starts composing.
   await page.keyboard.type("a");
   await expect(composer(page)).toBeFocused();
   await expect(composer(page)).toHaveValue("a");

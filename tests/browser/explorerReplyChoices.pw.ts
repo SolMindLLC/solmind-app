@@ -160,7 +160,9 @@ test("R01 a tapped choice sends exactly its label with the choice marker, keeps 
     requests.push(command);
     expect(command.kind).toBe("send");
     if (command.kind !== "send") throw new Error("unexpected_command");
-    expect(Object.keys(command).sort()).toEqual(["body", "expectedRevision", "kind", "operationId", "replyChoice"]);
+    // A Send also carries where the Explorer is, as the browser reports it (memory step 2).
+    expect(Object.keys(command).sort()).toEqual(["body", "expectedRevision", "kind", "operationId", "replyChoice",
+      "timeZone", "utcOffsetMinutes"]);
     expect(command.replyChoice).toBe(true);
     expect(command.body).toBe("I have a question");
     expect(command.expectedRevision).toBe(3);
@@ -172,6 +174,9 @@ test("R01 a tapped choice sends exactly its label with the choice marker, keeps 
     ] };
     return fulfill(route, success(current));
   });
+  // The date is pinned (timers run as usual) so a daylight-saving change between the Send and the check
+  // cannot alter the expected offset.
+  await page.clock.setFixedTime(new Date("2026-11-05T15:00:00.000Z"));
   await openPage(page, () => current);
   await expect(choices(page)).toHaveCount(1);
   await expect(transcript(page).getByRole("listitem").nth(1).getByRole("group", { name: "Suggested replies" })).toBeVisible();
@@ -186,6 +191,58 @@ test("R01 a tapped choice sends exactly its label with the choice marker, keeps 
   await expect(composer(page)).toBeFocused();
   await expect(page.locator("[data-reply-choices] [data-build-note]")).toHaveCount(0);
   expect(requests).toHaveLength(1);
+  // Exactly the values this browser reports.
+  const zone = await page.evaluate(() => ({
+    timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone, utcOffsetMinutes: 0 - new Date().getTimezoneOffset(),
+  }));
+  expect(requests[0]).toMatchObject(zone);
+});
+
+// The held-key fix. Playwright marks a second "down" of a key that is already down as a repeat.
+test("R01b an Enter held since a choice was chosen does not send the kept draft when the reply returns focus to the box", async ({ page }) => {
+  let current = savedState();
+  const requests: ExplorerConversationCommand[] = [];
+  await page.route("**/explorer/conversation/commands", route => {
+    const command = route.request().postDataJSON() as ExplorerConversationCommand;
+    requests.push(command);
+    if (command.kind !== "send") throw new Error("unexpected_command");
+    current = { ...current, revision: current.revision + 1, messages: [...current.messages,
+      { id: `20000000-0000-4000-8000-00000000001${requests.length}`, role: "explorer", body: command.body, createdAt: "2026-11-05T08:01:00.000Z" },
+      { id: `30000000-0000-4000-8000-00000000001${requests.length}`, role: "virtualGuide", body: "Synthetic answer: what would you like to know?",
+        createdAt: "2026-11-05T08:01:01.000Z" },
+    ] };
+    return fulfill(route, success(current));
+  });
+  await openPage(page, () => current);
+  // Every native form submission on the page is counted, whether or not a request follows it.
+  await page.evaluate(() => {
+    const counter = window as unknown as { nativeSubmits: number };
+    counter.nativeSubmits = 0;
+    document.addEventListener("submit", () => { counter.nativeSubmits += 1; }, true);
+  });
+  const nativeSubmits = () => page.evaluate(() => (window as unknown as { nativeSubmits: number }).nativeSubmits);
+  await composer(page).fill(DRAFT);
+  await choices(page).getByRole("button", { name: "I have a question", exact: true }).focus();
+  await page.keyboard.down("Enter");
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0]).toMatchObject({ kind: "send", body: "I have a question", replyChoice: true });
+  await expect(composer(page)).toBeFocused();
+  // The key is still down: its repeats now arrive in the message box.
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  expect(requests).toHaveLength(1);
+  await expect(composer(page)).toHaveValue(DRAFT);
+  await page.keyboard.up("Enter");
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  // Through the release of the key the form was never submitted: the choice is not a form submission.
+  expect(await nativeSubmits()).toBe(0);
+  expect(requests).toHaveLength(1);
+  // A fresh press sends the kept draft, once.
+  await page.keyboard.press("Enter");
+  await expect.poll(() => requests.length).toBe(2);
+  expect(requests[1]).toMatchObject({ kind: "send", body: DRAFT });
+  expect(await nativeSubmits()).toBe(1);
 });
 
 test("R02 an ordinary typed Send also ends the offer", async ({ page }) => {

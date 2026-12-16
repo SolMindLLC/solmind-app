@@ -195,6 +195,10 @@ export function useConversationComposerFocus({
     const typeInComposer = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || event.isComposing ||
           event.keyCode === 229 || !/^\p{L}$/u.test(event.key)) return;
+      // Only a fresh press starts typing from the page. After it the focus is in the message box and the
+      // browser itself types the repeats there, so a repeat that still arrives here began while the box
+      // could not take it (switched off for a Send, or behind a dialog) and must not type over kept words.
+      if (event.repeat) return;
       const field = composerRef.current;
       // Switched off while a Send awaits its reply: the kept words must not be typed over.
       if (!field || field.disabled || !isComposeOrigin(event.target, transcriptRef.current) ||
